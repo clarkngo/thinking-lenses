@@ -13,6 +13,15 @@ A prompt like "apply second-order thinking to database indexing" means:
 4. Nothing else needs editing: the sidebar, topic lists and each lens page's "Applied in" section are generated.
 5. Run `npm run build` to check it builds (dead links fail the build).
 
+## The DSA road
+
+`docs/topics/dsa/` is an ordered road to mastery. Stages, stops (slugs), main lens per stop and each stage's mastery check live in `docs/.vitepress/dsa-road.ts`; `DsaRoad.vue` renders them on `docs/topics/dsa/index.md`.
+
+- "Next stop on the DSA road" or "write stage N" means: write the next unwritten stop(s) in `dsa-road.ts` order, as `docs/topics/dsa/<slug>.md` using that exact slug. The stop lights up on the road automatically.
+- Frontmatter: `order: <stage×100 + position>` (e.g. 203) and `stage: <n>`; the stop's main lens must be in `lenses:`.
+- Under the title add `*Stage N · <Stage title> · stop k of m*`. End with a "Spot it" section (the tells) and a footer: `[← previous](./prev) · [Road map](./) · Next stop: [Title →](./next)`. Link only to stops that exist (dead links fail the build); the last stop of a stage points to its mastery check: `[road map](./#stage-N)`.
+- When a stop is written, update the previous stop's footer to link to it.
+
 ## Adding a lens
 
 Add `docs/lenses/<analytical|systems>/<id>.md` with `title` and `order` frontmatter, same sections as the others, ending with `<AppliedIn lens="<id>" />`. Add a row to the table in `docs/lenses/index.md`.

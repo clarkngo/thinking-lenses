@@ -24,4 +24,7 @@ lenses: [<lens-id>, <lens-id>]   # 2–4 ids, matching filenames in docs/lenses/
 ## 5. Experiment (≤ 24 hours)
 <!-- Active experimentation: something runnable or checkable, with a prediction to write down first. -->
 
+## Spot it
+<!-- DSA pages: the tells that say "use this". -->
+
 ## Related lenses
