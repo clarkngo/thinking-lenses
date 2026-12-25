@@ -100,4 +100,4 @@ That is the end of **Foundations**. Before moving on, do the Stage 1 mastery che
 
 ---
 
-[← Hash Maps](./hash-maps) · [Road map](./)
+[← Hash Maps](./hash-maps) · [Road map](./) · Next stage: [Sliding Window →](./sliding-window)
