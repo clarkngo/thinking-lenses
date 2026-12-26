@@ -3,6 +3,11 @@ import type { Theme } from 'vitepress'
 import AppliedIn from './AppliedIn.vue'
 import TopicList from './TopicList.vue'
 import DsaRoad from './DsaRoad.vue'
+import Checkpoint from './Checkpoint.vue'
+import FillTemplate from './FillTemplate.vue'
+import FreeRecall from './FreeRecall.vue'
+import ReviewDeck from './ReviewDeck.vue'
+import BisectGame from './BisectGame.vue'
 import './custom.css'
 
 export default {
@@ -11,5 +16,10 @@ export default {
     app.component('AppliedIn', AppliedIn)
     app.component('TopicList', TopicList)
     app.component('DsaRoad', DsaRoad)
+    app.component('Checkpoint', Checkpoint)
+    app.component('FillTemplate', FillTemplate)
+    app.component('FreeRecall', FreeRecall)
+    app.component('ReviewDeck', ReviewDeck)
+    app.component('BisectGame', BisectGame)
   }
 } satisfies Theme

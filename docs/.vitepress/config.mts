@@ -42,6 +42,7 @@ export default defineConfig({
       { text: 'DSA', link: '/topics/dsa/' },
       { text: 'AI', link: '/topics/ai/' },
       { text: 'System Design', link: '/topics/system-design/' },
+      { text: 'Review', link: '/review' },
       { text: 'clarkngo.github.io', link: 'https://clarkngo.github.io/' }
     ],
     sidebar: {

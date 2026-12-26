@@ -6,6 +6,7 @@ export interface TopicPage {
   area: string
   lenses: string[]
   summary?: string
+  cards: { q: string; a: string }[]
 }
 
 declare const data: TopicPage[]
@@ -22,7 +23,8 @@ export default createContentLoader('topics/**/*.md', {
         title: p.frontmatter.title,
         area: p.url.split('/')[2] ?? '',
         lenses: p.frontmatter.lenses ?? [],
-        summary: p.frontmatter.summary
+        summary: p.frontmatter.summary,
+        cards: p.frontmatter.cards ?? []
       }))
       .sort((a, b) => a.title.localeCompare(b.title))
   }
