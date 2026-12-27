@@ -365,4 +365,4 @@ That is the end of **Linear Patterns**. Do the Stage 2 mastery check on the [roa
 
 ---
 
-[← Linked Lists](./linked-lists) · [Road map](./) · [Review deck](/review)
+[← Linked Lists](./linked-lists) · [Road map](./) · Next stage: [Recursion →](./recursion)

@@ -10,6 +10,9 @@ import ReviewDeck from './ReviewDeck.vue'
 import BisectGame from './BisectGame.vue'
 import PracticeSet from './PracticeSet.vue'
 import GraphPlay from './GraphPlay.vue'
+import TreePlay from './TreePlay.vue'
+import HeapPlay from './HeapPlay.vue'
+import QueensGame from './QueensGame.vue'
 import './custom.css'
 
 export default {
@@ -25,5 +28,8 @@ export default {
     app.component('BisectGame', BisectGame)
     app.component('PracticeSet', PracticeSet)
     app.component('GraphPlay', GraphPlay)
+    app.component('TreePlay', TreePlay)
+    app.component('HeapPlay', HeapPlay)
+    app.component('QueensGame', QueensGame)
   }
 } satisfies Theme

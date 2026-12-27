@@ -33,6 +33,9 @@ All content lives in frontmatter, so a stop is content, not code:
 - `recall`: 8 key points. `cards`: 8 `{q, a}` (they join the spaced-review deck).
 - `practice`: 6 LeetCode problems, easy → hard: `{lc, title, slug, level, hint, sketch}`. Test every sketch on the problem's examples before publishing.
 - `graphs.<id>` for `<GraphPlay id>`: `{mode: bfs|dfs|topo|dijkstra|unionfind, start?, nodes: {A: [x, y]}, edges: [[A, B, w?]], intro?, done?}` (x 0–100, single-letter node names).
+- `trees.<id>` for `<TreePlay id>`: `{mode: pre|in|post|level|returns, tree: {v, val?, c: [child | null, ...]}, intro?, done?}` (null keeps a binary tree's left/right side; `returns` reveals each call's `val`).
+- `heaps.<id>` for `<HeapPlay id>`: `{ops: [5, 3, pop, ...], intro?, done?}`. `<QueensGame />` needs no data.
+- Avoid CSS class names VitePress uses globally (`dark`, `done` is fine only outside SVG nodes).
 
 Progress (deck, practice log, free recall) is stored in the reader's browser via localStorage; `srs.ts` and `practice.ts` hold the schedules.
 

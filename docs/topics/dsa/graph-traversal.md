@@ -275,7 +275,7 @@ graphs:
 ::: tip How this page works (about 30 minutes)
 You will **guess** before you read, **play** BFS and DFS by hand before you see the code, **fill in** the code instead of copying it, and finish by **writing down everything you remember**. Then 8 cards go into your review deck, and six LeetCode problems turn recognizing the pattern into solving with it.
 
-Stage 3 (recursion and trees) isn't written yet. This page explains the little recursion that DFS needs.
+DFS uses recursion: if that's still shaky, do [Recursion](./recursion) first.
 :::
 
 ## 0. Pretest
@@ -464,4 +464,4 @@ These six problems hide a traversal in different ways, from easy to hard. Work d
 
 ---
 
-[Road map](./) · Next stop: [Topological Sort →](./topological-sort)
+[← Backtracking](./backtracking) · [Road map](./) · Next stop: [Topological Sort →](./topological-sort)
