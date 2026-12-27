@@ -22,6 +22,20 @@ A prompt like "apply second-order thinking to database indexing" means:
 - Under the title add `*Stage N · <Stage title> · stop k of m*`. End with a "Spot it" section (the tells) and a footer: `[← previous](./prev) · [Road map](./) · Next stop: [Title →](./next)`. Link only to stops that exist (dead links fail the build); the last stop of a stage points to its mastery check: `[road map](./#stage-N)`.
 - When a stop is written, update the previous stop's footer to link to it.
 
+### Interactive stop format (active learning)
+
+New DSA stops use the interactive format; `binary-search.md` and the Stage 4 pages are the reference examples. Sections, in order: tip box "How this page works" · 0 Pretest (3 `<Checkpoint>`s, kind `pretest`) · 1 Play (a game before any explanation) · 2 Reflect · 3a–3c one lens each, with checkpoints and one `<FillTemplate />` of the core code · 4 Memory hooks (four `::: info` boxes: story, picture, rhyme, numbers) · 5 Spot it (5 `drill` checkpoints, mixed tools, then the tells) · 6 Concept in one sentence · 7 `<FreeRecall />` · 8 `<ReviewDeck />` · 9 `<PracticeSet />` + Python toolkit tip · Experiment (prediction first) · footer.
+
+All content lives in frontmatter, so a stop is content, not code:
+
+- `checkpoints.<id>`: `{kind?: pretest|predict|check|drill, q, options + answer (0-based) | accept: [...], explain}`.
+- `template`: code with `[[answer]]` or `[[answer||alternative]]` blanks. A blank's answer must not end in `]` (the parser stops at the first `]]`).
+- `recall`: 8 key points. `cards`: 8 `{q, a}` (they join the spaced-review deck).
+- `practice`: 6 LeetCode problems, easy → hard: `{lc, title, slug, level, hint, sketch}`. Test every sketch on the problem's examples before publishing.
+- `graphs.<id>` for `<GraphPlay id>`: `{mode: bfs|dfs|topo|dijkstra|unionfind, start?, nodes: {A: [x, y]}, edges: [[A, B, w?]], intro?, done?}` (x 0–100, single-letter node names).
+
+Progress (deck, practice log, free recall) is stored in the reader's browser via localStorage; `srs.ts` and `practice.ts` hold the schedules.
+
 ## Adding a lens
 
 Add `docs/lenses/<analytical|systems>/<id>.md` with `title` and `order` frontmatter, same sections as the others, ending with `<AppliedIn lens="<id>" />`. Add a row to the table in `docs/lenses/index.md`.

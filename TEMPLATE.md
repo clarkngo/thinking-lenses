@@ -4,6 +4,8 @@ summary: <One line shown in topic lists>
 lenses: [<lens-id>, <lens-id>]   # 2–4 ids, matching filenames in docs/lenses/*/
 ---
 
+<!-- DSA road stops use the interactive format instead: see CLAUDE.md ('Interactive stop format') and docs/topics/dsa/binary-search.md. -->
+
 # <Concept name>
 
 <span class="lens-tag">lens-id</span><span class="lens-tag">lens-id</span>

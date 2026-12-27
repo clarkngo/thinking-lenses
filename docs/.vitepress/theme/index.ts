@@ -9,6 +9,7 @@ import FreeRecall from './FreeRecall.vue'
 import ReviewDeck from './ReviewDeck.vue'
 import BisectGame from './BisectGame.vue'
 import PracticeSet from './PracticeSet.vue'
+import GraphPlay from './GraphPlay.vue'
 import './custom.css'
 
 export default {
@@ -23,5 +24,6 @@ export default {
     app.component('ReviewDeck', ReviewDeck)
     app.component('BisectGame', BisectGame)
     app.component('PracticeSet', PracticeSet)
+    app.component('GraphPlay', GraphPlay)
   }
 } satisfies Theme
