@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { withBase } from 'vitepress'
 import { data as topics } from '../topics.data'
 import { road } from '../dsa-road'
+import { loadLog, idOf, solvedAlone, type PracticeLog } from './practice'
 
 const SYSTEMS = new Set(['feedback-loops', 'stocks-and-flows', 'delays', 'bottlenecks', 'leverage-points', 'emergence'])
 const lensUrl = (id: string) => withBase(`/lenses/${SYSTEMS.has(id) ? 'systems' : 'analytical'}/${id}`)
@@ -11,9 +12,16 @@ const written = computed(() => new Set(topics.filter((t) => t.area === 'dsa').ma
 const stages = computed(() =>
   road.map((s) => {
     const stops = s.stops.map((stop) => ({ ...stop, live: written.value.has(stop.slug) }))
-    return { ...s, stops, done: stops.filter((x) => x.live).length }
+    return { ...s, stops, done: stops.filter((x) => x.live).length, slugs: s.stops.map((x) => x.slug) }
   })
 )
+// LeetCode practice per stage, read from this browser's practice log
+const log = ref<PracticeLog>({})
+onMounted(() => (log.value = loadLog()))
+const practice = (slugs: string[]) => {
+  const probs = topics.filter((t) => t.area === 'dsa' && slugs.includes(t.url.split('/').pop()!)).flatMap((t) => t.practice)
+  return { total: probs.length, alone: probs.filter((p) => solvedAlone(log.value[idOf(p)])).length }
+}
 const total = road.reduce((n, s) => n + s.stops.length, 0)
 const doneTotal = computed(() => stages.value.reduce((n, s) => n + s.done, 0))
 </script>
@@ -45,6 +53,10 @@ const doneTotal = computed(() => stages.value.reduce((n, s) => n + s.done, 0))
             <span v-if="!stop.live" class="soon">not written yet</span>
           </component>
         </div>
+
+        <p v-if="practice(s.slugs).total" class="lc">
+          LeetCode: <strong>{{ practice(s.slugs).alone }} / {{ practice(s.slugs).total }}</strong> solved alone
+        </p>
 
         <details class="check">
           <summary>Mastery check</summary>
@@ -156,6 +168,11 @@ const doneTotal = computed(() => stages.value.reduce((n, s) => n + s.done, 0))
 }
 .stop:not(.live) .lens-tag {
   opacity: 0.55;
+}
+.lc {
+  font-size: 0.85rem;
+  color: var(--vp-c-text-2);
+  margin: 0.75rem 0 0;
 }
 .soon {
   font-size: 0.72rem;

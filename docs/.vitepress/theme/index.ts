@@ -8,6 +8,7 @@ import FillTemplate from './FillTemplate.vue'
 import FreeRecall from './FreeRecall.vue'
 import ReviewDeck from './ReviewDeck.vue'
 import BisectGame from './BisectGame.vue'
+import PracticeSet from './PracticeSet.vue'
 import './custom.css'
 
 export default {
@@ -21,5 +22,6 @@ export default {
     app.component('FreeRecall', FreeRecall)
     app.component('ReviewDeck', ReviewDeck)
     app.component('BisectGame', BisectGame)
+    app.component('PracticeSet', PracticeSet)
   }
 } satisfies Theme

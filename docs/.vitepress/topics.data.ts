@@ -1,4 +1,5 @@
 import { createContentLoader } from 'vitepress'
+import type { Problem } from './theme/practice'
 
 export interface TopicPage {
   url: string
@@ -7,6 +8,7 @@ export interface TopicPage {
   lenses: string[]
   summary?: string
   cards: { q: string; a: string }[]
+  practice: Problem[]
 }
 
 declare const data: TopicPage[]
@@ -24,7 +26,8 @@ export default createContentLoader('topics/**/*.md', {
         area: p.url.split('/')[2] ?? '',
         lenses: p.frontmatter.lenses ?? [],
         summary: p.frontmatter.summary,
-        cards: p.frontmatter.cards ?? []
+        cards: p.frontmatter.cards ?? [],
+        practice: p.frontmatter.practice ?? []
       }))
       .sort((a, b) => a.title.localeCompare(b.title))
   }

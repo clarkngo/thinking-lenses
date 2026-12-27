@@ -127,6 +127,43 @@ cards:
     a: "1. A range [lo, hi] that must contain the answer.\n2. A check ok(x): does x work?\n3. Proof that ok flips only once (if x works, every bigger x works)."
   - q: "When can you NOT use binary search?"
     a: "When the yes/no answer flips more than once, e.g. 'price above $100?' over prices that rise and fall. There is no single switch point to find."
+practice:
+  - lc: 278
+    title: First Bad Version
+    slug: first-bad-version
+    level: Easy
+    hint: "The game you just played. isBadVersion(v) flips from no to yes once, at the first bad version. Search versions 1..n."
+    sketch: "return first_true(1, n, isBadVersion)"
+  - lc: 35
+    title: Search Insert Position
+    slug: search-insert-position
+    level: Easy
+    hint: "Is nums[i] >= target? The first yes is where target is, or where it would go. If no index says yes, the answer is len(nums)."
+    sketch: "return first_true(0, len(nums), lambda i: nums[i] >= target)\n# hi = len(nums): ok(hi) is never called, because mid < hi\n# Python: bisect.bisect_left(nums, target) does the same"
+  - lc: 34
+    title: Find First and Last Position of Element in Sorted Array
+    slug: find-first-and-last-position-of-element-in-sorted-array
+    level: Medium
+    hint: "Two searches with the same template. First: nums[i] >= target. Last: the first nums[i] > target, minus one."
+    sketch: "n = len(nums)\nfirst = first_true(0, n, lambda i: nums[i] >= target)\nif first == n or nums[first] != target:\n    return [-1, -1]\nlast = first_true(0, n, lambda i: nums[i] > target) - 1\nreturn [first, last]"
+  - lc: 153
+    title: Find Minimum in Rotated Sorted Array
+    slug: find-minimum-in-rotated-sorted-array
+    level: Medium
+    hint: "The array is not sorted, but nums[i] <= nums[-1] still flips once: no on the high left part, yes from the minimum onward."
+    sketch: "i = first_true(0, len(nums) - 1, lambda i: nums[i] <= nums[-1])\nreturn nums[i]"
+  - lc: 875
+    title: Koko Eating Bananas
+    slug: koko-eating-bananas
+    level: Medium
+    hint: "Binary search on the answer. Can Koko finish at speed k within h hours? A faster speed only makes it easier. Speeds range from 1 to max(piles)."
+    sketch: "def ok(k):\n    return sum((p + k - 1) // k for p in piles) <= h   # ceil(p / k)\nreturn first_true(1, max(piles), ok)"
+  - lc: 410
+    title: Split Array Largest Sum
+    slug: split-array-largest-sum
+    level: Hard
+    hint: "Binary search on the answer: the largest sum allowed, cap. Greedily fill each piece until it would pass cap. Is the number of pieces <= k? A bigger cap only needs fewer pieces. cap ranges from max(nums) to sum(nums)."
+    sketch: "def ok(cap):\n    pieces, run = 1, 0\n    for x in nums:\n        if run + x > cap:\n            pieces, run = pieces + 1, 0\n        run += x\n    return pieces <= k\nreturn first_true(max(nums), sum(nums), ok)"
 ---
 
 # Binary Search
@@ -137,6 +174,8 @@ cards:
 
 ::: tip How this page works (about 25 minutes)
 You will **guess** before you read, **play** before you're told the rule, **fill in** the code instead of copying it, and finish by **writing down everything you remember**. Then 8 cards go into your review deck and come back tomorrow, in 3 days, in a week… That last part is what makes it stay.
+
+After that, six LeetCode problems turn recognizing the pattern into solving with it. Spread them over the next few days.
 :::
 
 ## 0. Pretest
@@ -298,10 +337,26 @@ Recall each card from memory before you reveal the answer. Your ratings decide w
 
 <ReviewDeck />
 
+## 9. Practice on LeetCode
+
+The page gets you to *recognize* binary search. Solving problems is what makes you *fluent*. These six problems hide the same pattern in different ways, from easy to hard. Work down the list, one or two a day.
+
+**Rules that make practice count:**
+
+1. **Before you code, write two lines:** the range `[lo, hi]` and the yes/no question `ok(x)`. If you can't write them, that's the gap: open the hint.
+2. **Give yourself 25 minutes without help.** Struggling first is what builds the skill. Reading a solution first feels productive but rarely sticks.
+3. **Log every attempt honestly.** If you couldn't solve it alone, it comes back in 3 days. Re-solve it from a blank editor. Solved alone, it comes back in 2 weeks; solve it alone again and it's mastered. Due re-solves show up on the [Review](/review) page.
+
+<PracticeSet />
+
+::: tip Python toolkit
+`bisect.bisect_left(a, x)` is `first_true` for "is `a[i] >= x`?", and `bisect_right(a, x)` is "is `a[i] > x`?". On Python 3.10+ (LeetCode uses newer), `bisect_left(range(lo, hi), True, key=ok)` searches the answer with your own `ok`. Write the template yourself until it's automatic, then use `bisect` to save time.
+:::
+
 ## Experiment (≤ 24 hours)
 
-1. Solve "Koko eating bananas" (minimum eating speed to finish all piles within h hours) using `first_true` and a new `ok` function.
-2. **Write your prediction first:** how many times is `ok` called when the piles sum to 1,000,000,000? Count the calls to check.
+1. Before you solve **875. Koko Eating Bananas**, **write your prediction:** if the largest pile has 1,000,000,000 bananas, how many times will `ok` be called?
+2. Solve it, then add a counter inside `ok` and compare the count with your prediction.
 3. Test your `first_true` on the inputs where bugs live: size 1, size 2, a target smaller than every item, larger than every item, and repeated values.
 
 ## Stage 2 complete
