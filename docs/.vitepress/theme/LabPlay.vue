@@ -19,6 +19,12 @@
 //   bpe:     { corpus: { word: count }, rounds: [{ explain }] }  each round = one merge; options and answer computed
 //   attention: { d?, tokens: [{ label, k: [x, y], v: [x, y] }], rounds: [{ q, options, answer, explain, query, qv, scale?, reverse? }] }
 //   params:  { rounds: [{ q, options, answer, explain, configs: [{ name, layers, d, vocab, context? }] }] }
+//   bigram:  { sentences: [...], rounds: [{ q, options, answer, explain, given? | chain? }] }  counts next words in the sentences
+//   sample:  { context?, logits: { token: x }, rounds: [{ q, options, answer, explain, temps?: [t, ...], topP?, topK? }] }
+//   window:  { rounds: [{ q, options, answer, explain, limit + parts: [{ label, tokens, pin? }] | kv: { layers, d, bytes, share? } + lengths }] }
+//            parts over the limit are cut oldest first (unpinned only); kv gives cache memory per conversation length
+//   lora:    { rounds: [{ q, options, answer, explain, configs: [{ name, layers, d, vocab, r?, mats?, bits? }] }] }
+//            no r = full fine-tune (16 bytes per parameter); r = LoRA on `mats` d×d matrices per layer
 import { ref, computed, watch } from 'vue'
 import { useData } from 'vitepress'
 
@@ -44,10 +50,19 @@ interface Round {
   qv?: [number, number]
   scale?: number
   reverse?: boolean
-  configs?: { name: string; layers: number; d: number; vocab: number; context?: number }[]
+  configs?: { name: string; layers: number; d: number; vocab: number; context?: number; r?: number; mats?: number; bits?: number }[]
+  given?: string
+  chain?: string
+  temps?: number[]
+  topP?: number
+  topK?: number
+  limit?: number
+  parts?: { label: string; tokens: number; pin?: boolean }[]
+  kv?: { layers: number; d: number; bytes: number; share?: number }
+  lengths?: number[]
 }
 interface Spec {
-  mode: 'descent' | 'embed' | 'queue' | 'ring' | 'loss' | 'backprop' | 'fit' | 'bpe' | 'attention' | 'params'
+  mode: 'descent' | 'embed' | 'queue' | 'ring' | 'loss' | 'backprop' | 'fit' | 'bpe' | 'attention' | 'params' | 'bigram' | 'sample' | 'window' | 'lora'
   rounds: Round[]
   intro?: string
   done?: string
@@ -66,6 +81,9 @@ interface Spec {
   corpus?: Record<string, number>
   d?: number
   tokens?: { label: string; k: [number, number]; v: [number, number] }[]
+  sentences?: string[]
+  context?: string
+  logits?: Record<string, number>
 }
 
 const props = defineProps<{ id: string }>()
@@ -201,6 +219,110 @@ const paramRows = computed(() => {
   ]
   if (cs.some((c) => c.context)) rows.push({ label: 'attention scores per head per layer (n²)', vals: cs.map((c) => (c.context ? fmtCount(c.context * c.context) : '–')) })
   return rows
+})
+
+// ---------- bigram: next-word counts ----------
+const bigrams = computed(() => {
+  const m = new Map<string, Map<string, number>>()
+  for (const sent of spec.value?.sentences ?? []) {
+    const w = [...sent.split(' '), '(end)']
+    for (let k = 0; k + 1 < w.length; k++) {
+      const row = m.get(w[k]) ?? new Map<string, number>()
+      row.set(w[k + 1], (row.get(w[k + 1]) ?? 0) + 1)
+      m.set(w[k], row)
+    }
+  }
+  return m
+})
+const nextRow = (w: string) => {
+  const row = bigrams.value.get(w) ?? new Map<string, number>()
+  const tot = [...row.values()].reduce((a, b) => a + b, 0)
+  return [...row.entries()].sort((a, b) => b[1] - a[1]).map(([t, n]) => ({ t, n, tot, p: n / tot }))
+}
+const chainSteps = computed(() => {
+  const w = round.value?.chain?.split(' ') ?? []
+  const steps: { a: string; b: string; n: number; tot: number; p: number; run: number }[] = []
+  let run = 1
+  for (let k = 0; k + 1 < w.length; k++) {
+    const row = nextRow(w[k])
+    const hit = row.find((x) => x.t === w[k + 1])
+    const tot = row[0]?.tot ?? 0
+    const p = hit ? hit.p : 0
+    run *= p
+    steps.push({ a: w[k], b: w[k + 1], n: hit?.n ?? 0, tot, p, run })
+  }
+  return steps
+})
+const pct = (p: number) => (p === 0 ? '0%' : p < 0.001 ? '<0.1%' : p < 0.1 ? `${(p * 100).toFixed(1)}%` : `${Math.round(p * 100)}%`)
+
+// ---------- sample: temperature, top-k, top-p ----------
+function softmaxT(T: number, keep?: Set<string>) {
+  const lg = Object.entries(spec.value?.logits ?? {})
+  const ex = lg.map(([t, x]) => [t, keep && !keep.has(t) ? 0 : Math.exp(x / T)] as [string, number])
+  const z = ex.reduce((a, [, e]) => a + e, 0)
+  return new Map(ex.map(([t, e]) => [t, e / z]))
+}
+const sampleCols = computed(() => {
+  const r = round.value
+  if (mode.value !== 'sample' || !r) return []
+  const cols: { head: string; p: Map<string, number> }[] = []
+  for (const T of r.temps ?? (r.topP || r.topK ? [] : [1])) cols.push({ head: `T = ${T}`, p: softmaxT(T) })
+  if (r.topP || r.topK) {
+    const base = softmaxT(1)
+    const order = [...base.entries()].sort((a, b) => b[1] - a[1])
+    const keep = new Set<string>()
+    let acc = 0
+    for (const [t, p] of order) {
+      if (r.topK ? keep.size >= r.topK : acc >= r.topP!) break
+      keep.add(t)
+      acc += p
+    }
+    cols.push({ head: 'T = 1', p: base })
+    cols.push({ head: r.topK ? `top-k = ${r.topK}` : `top-p = ${r.topP}`, p: softmaxT(1, keep) })
+  }
+  return cols
+})
+
+// ---------- window: what fits, and KV cache memory ----------
+const windowParts = computed(() => {
+  const r = round.value
+  if (mode.value !== 'window' || !r?.parts) return []
+  const total = r.parts.reduce((a, x) => a + x.tokens, 0)
+  let over = Math.max(0, total - (r.limit ?? total))
+  return r.parts.map((x) => {
+    let kept = x.tokens
+    if (over > 0 && !x.pin) {
+      const cut = Math.min(over, x.tokens)
+      kept -= cut
+      over -= cut
+    }
+    return { ...x, kept }
+  })
+})
+const windowTotal = computed(() => round.value?.parts?.reduce((a, x) => a + x.tokens, 0) ?? 0)
+const kvRows = computed(() => {
+  const kv = round.value?.kv
+  if (!kv) return []
+  const per = 2 * kv.layers * kv.d * kv.bytes * (kv.share ?? 1)
+  return (round.value?.lengths ?? []).map((n) => ({ n, per, bytes: per * n }))
+})
+const fmtBytes = (b: number) => (b >= 2 ** 30 ? `${+(b / 2 ** 30).toFixed(1)} GB` : b >= 2 ** 20 ? `${+(b / 2 ** 20).toFixed(1)} MB` : `${+(b / 2 ** 10).toFixed(0)} KB`)
+
+// ---------- lora: trainable parameters and training memory ----------
+const loraRows = computed(() => {
+  const cs = round.value?.configs ?? []
+  const info = cs.map((c) => {
+    const total = 2 * c.vocab * c.d + 12 * c.d * c.d * c.layers
+    const train = c.r ? c.layers * (c.mats ?? 2) * 2 * c.d * c.r : total
+    const mem = c.r ? total * ((c.bits ?? 16) / 8) + 16 * train : 16 * total
+    return { total, train, mem }
+  })
+  return [
+    { label: 'parameters in the model', vals: info.map((x) => fmtCount(x.total)) },
+    { label: 'parameters trained', vals: info.map((x) => fmtCount(x.train)) },
+    { label: 'share trained', vals: info.map((x) => (x.train === x.total ? '100%' : `${((100 * x.train) / x.total).toFixed(2)}%`)) },
+    { label: 'training memory, before activations', vals: info.map((x) => `${Math.round(x.mem / 1e9 * 10) / 10} GB`) }
+  ]
 })
 
 // ---------- descent on f(x) = x² ----------
@@ -751,6 +873,131 @@ const curve = computed(() => {
       </table>
     </template>
 
+    <!-- bigram -->
+    <template v-if="mode === 'bigram' && round && !finished">
+      <div class="corpus">
+        <div v-for="sent in spec.sentences" :key="sent">{{ sent }}</div>
+      </div>
+      <p v-if="round.given" class="status">After <strong>“{{ round.given }}”</strong>, which word comes next, and how likely is each?</p>
+      <p v-if="round.chain" class="status">How likely is the whole sequence <strong>“{{ round.chain }}”</strong>, one word at a time?</p>
+      <table v-if="revealed && round.given" class="tbl">
+        <thead>
+          <tr><th>next word</th><th>count</th><th>probability</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="(x, k) in nextRow(round.given)" :key="x.t" :class="{ hi: k === 0 }">
+            <td>{{ x.t }}</td>
+            <td>{{ x.n }} / {{ x.tot }}</td>
+            <td><span class="wbar" :style="{ width: Math.max(2, x.p * 90) + 'px' }" /> {{ pct(x.p) }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <table v-if="revealed && round.chain" class="tbl">
+        <thead>
+          <tr><th>step</th><th>count</th><th>p</th><th>running product</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="(x, k) in chainSteps" :key="k" :class="{ bad: x.p === 0 }">
+            <td>{{ x.a }} → {{ x.b }}</td>
+            <td>{{ x.n }} / {{ x.tot }}</td>
+            <td>{{ pct(x.p) }}</td>
+            <td>{{ pct(x.run) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
+
+    <!-- sample -->
+    <template v-if="mode === 'sample' && round && !finished">
+      <p v-if="spec.context" class="status">Context: <strong>“{{ spec.context }} …”</strong> The model's raw scores (logits) for the next token:</p>
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th>token</th>
+            <th>logit</th>
+            <template v-if="revealed"><th v-for="c in sampleCols" :key="c.head">{{ c.head }}</th></template>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(x, t) in spec.logits" :key="t">
+            <td>{{ t }}</td>
+            <td>{{ x }}</td>
+            <template v-if="revealed">
+              <td v-for="c in sampleCols" :key="c.head">
+                <span class="wbar" :style="{ width: ((c.p.get(String(t)) ?? 0) > 0 ? Math.max(2, (c.p.get(String(t)) ?? 0) * 70) : 0) + 'px' }" /> {{ pct(c.p.get(String(t)) ?? 0) }}
+              </td>
+            </template>
+          </tr>
+        </tbody>
+      </table>
+    </template>
+
+    <!-- window -->
+    <template v-if="mode === 'window' && round && !finished">
+      <template v-if="round.parts">
+        <p class="status">
+          Context window: <strong>{{ round.limit?.toLocaleString('en-US') }}</strong> tokens. This request needs
+          <strong>{{ windowTotal.toLocaleString('en-US') }}</strong>. Pinned parts are never cut; the rest are cut oldest first.
+        </p>
+        <table class="tbl">
+          <thead>
+            <tr><th>part (oldest first)</th><th>tokens</th><th v-if="revealed">kept</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="x in windowParts" :key="x.label" :class="{ bad: revealed && x.kept < x.tokens }">
+              <td>{{ x.label }}{{ x.pin ? ' 📌' : '' }}</td>
+              <td>{{ x.tokens.toLocaleString('en-US') }}</td>
+              <td v-if="revealed">{{ x.kept === x.tokens ? 'all' : x.kept === 0 ? 'none' : x.kept.toLocaleString('en-US') + ' (the end)' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
+      <template v-if="round.kv">
+        <p class="status">
+          KV cache: for every token, every layer stores a key and a value of width d. Per token = 2 × {{ round.kv.layers }} layers ×
+          {{ round.kv.d.toLocaleString('en-US') }} × {{ round.kv.bytes }} bytes{{ round.kv.share ? ` × ${round.kv.share}` : '' }}.
+        </p>
+        <table v-if="revealed" class="tbl">
+          <thead>
+            <tr><th>conversation length</th><th>per token</th><th>KV cache</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="x in kvRows" :key="x.n">
+              <td>{{ x.n.toLocaleString('en-US') }} tokens</td>
+              <td>{{ fmtBytes(x.per) }}</td>
+              <td>{{ fmtBytes(x.bytes) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
+    </template>
+
+    <!-- lora -->
+    <template v-if="mode === 'lora' && round && !finished">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th />
+            <th v-for="c in round.configs" :key="c.name">{{ c.name }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>method</td>
+            <td v-for="c in round.configs" :key="c.name">
+              {{ c.r ? `LoRA, rank ${c.r}, ${c.mats ?? 2} matrices per layer` : 'full fine-tune' }}{{ c.bits && c.bits < 16 ? `, ${c.bits}-bit base` : '' }}
+            </td>
+          </tr>
+          <template v-if="revealed">
+            <tr v-for="r in loraRows" :key="r.label" :class="{ hi: r.label.startsWith('training') }">
+              <td>{{ r.label }}</td>
+              <td v-for="(v, k) in r.vals" :key="k">{{ v }}</td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </template>
+
     <!-- shared: predict, then see -->
     <template v-if="!finished && round">
       <p class="question"><strong>{{ revealed ? '' : 'Predict: ' }}</strong>{{ question }}</p>
@@ -935,6 +1182,17 @@ const curve = computed(() => {
   fill: var(--vp-c-bg);
   stroke: var(--vp-c-warning-1);
   stroke-width: 0.45;
+}
+.corpus {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: var(--vp-c-bg);
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.85rem;
+}
+.tbl tr.bad td {
+  color: var(--vp-c-danger-1);
 }
 .segs {
   display: flex;
