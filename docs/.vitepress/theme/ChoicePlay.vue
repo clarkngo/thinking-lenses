@@ -1,14 +1,17 @@
 <script setup lang="ts">
-// Stage 5 games: you make each choice, the game shows what it costs.
+// Stage 5–6 games: you make each choice, the game shows what it costs.
 // Data lives in frontmatter: plays.<id> = { mode, ..., intro?, done? }
 //   coins:  { rounds: [{ coins: [25, 10, 5, 1], amount: 63 }, ...] }   pay with as few coins as you can
 //   dp:     { coins: [1, 3, 4], n: 10 }                               fill dp[a] = fewest coins for amount a
 //   merge:  { intervals: [[1, 4], ...] }  (sorted by start)            merge overlapping intervals
 //   trie:   { words: ['car', ...], queries: ['ca', ...] }              build a trie, then look up prefixes
+//   amortized: { n: 17, charge: 3 }                                    append to a doubling array; predict each cost
+//   budget: { budget: 1e7, cases: [{ n, text? }] }                     pick the slowest complexity that still fits
+//   limiter: { window: 10, limit: 3, times: [0, 1, ...] }              run a sliding-window-log rate limiter
 import { ref, computed, watch } from 'vue'
 import { useData } from 'vitepress'
 
-type Mode = 'coins' | 'dp' | 'merge' | 'trie'
+type Mode = 'coins' | 'dp' | 'merge' | 'trie' | 'amortized' | 'budget' | 'limiter'
 interface Spec {
   mode: Mode
   rounds?: { coins: number[]; amount: number }[]
@@ -17,6 +20,12 @@ interface Spec {
   intervals?: [number, number][]
   words?: string[]
   queries?: string[]
+  charge?: number
+  budget?: number
+  cases?: { n: number; text?: string }[]
+  window?: number
+  limit?: number
+  times?: number[]
   intro?: string
   done?: string
 }
@@ -273,6 +282,136 @@ const TW = computed(() => Math.max(60, layout.value.slots * 12))
 const tx = (n: number) => 6 + (layout.value.pos[n]?.x ?? 0) * 12
 const ty = (n: number) => 6 + (layout.value.pos[n]?.y ?? 0) * 11
 
+// ---------- amortized ----------
+const size = ref(0)
+const cap = ref(1)
+const costs = ref<number[]>([])
+const bank = ref(0)
+const lowest = ref(0)
+const charge = computed(() => spec.value?.charge ?? 3)
+function chooseAmortized(key: string) {
+  const full = size.value === cap.value
+  if ((key === 'copy') !== full) {
+    if (full) return wrong(`${cap.value === 1 ? 'The only slot is' : `All ${cap.value} slots are`} taken. Allocate ${cap.value * 2} and copy the ${size.value} item${size.value === 1 ? '' : 's'} across first.`)
+    return wrong(`${cap.value - size.value} slot${cap.value - size.value === 1 ? ' is' : 's are'} still free, so nothing needs copying.`)
+  }
+  const cost = full ? 1 + size.value : 1
+  if (full) cap.value *= 2
+  size.value++
+  costs.value = [...costs.value, cost]
+  bank.value += charge.value - cost
+  lowest.value = Math.min(lowest.value, bank.value)
+  say(
+    full
+      ? `Right. Full: copy ${cost - 1} into a new array of ${cap.value}, then write. Cost ${cost}. ${
+          cost > charge.value
+            ? `This append paid in ${charge.value}; the bank covers the other ${cost - charge.value}.`
+            : `This append's ${charge.value} cover it${charge.value > cost ? ` and ${charge.value - cost} go${charge.value - cost === 1 ? 'es' : ''} into the bank` : ''}.`
+        }`
+      : `Right. Cost 1. The other ${charge.value - 1} of this append's ${charge.value} go into the bank for the next copy.`
+  )
+  if (size.value >= (spec.value?.n ?? 0)) {
+    finished.value = true
+    const total = costs.value.reduce((x, y) => x + y, 0)
+    result.value = `${size.value} appends cost ${total} in total: ${(total / size.value).toFixed(2)} per append, though the most expensive single append cost ${Math.max(...costs.value)}. The bank never went below ${lowest.value}.`
+  }
+}
+
+// ---------- budget ----------
+const LOG2 = Math.log10(2)
+const classes: { label: string; lg: (n: number) => number }[] = [
+  { label: 'O(log n)', lg: (n) => Math.log10(Math.max(1, Math.log2(n))) },
+  { label: 'O(√n)', lg: (n) => 0.5 * Math.log10(n) },
+  { label: 'O(n)', lg: (n) => Math.log10(n) },
+  { label: 'O(n log n)', lg: (n) => Math.log10(n) + Math.log10(Math.max(1, Math.log2(n))) },
+  { label: 'O(n²)', lg: (n) => 2 * Math.log10(n) },
+  { label: 'O(n³)', lg: (n) => 3 * Math.log10(n) },
+  { label: 'O(2ⁿ)', lg: (n) => n * LOG2 },
+  {
+    label: 'O(n!)',
+    lg: (n) => {
+      if (n <= 1000) {
+        let t = 0
+        for (let i = 2; i <= n; i++) t += Math.log10(i)
+        return t
+      }
+      return n * Math.log10(n / Math.E) + 0.5 * Math.log10(2 * Math.PI * n)
+    }
+  }
+]
+const SUP: Record<string, string> = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '-': '⁻' }
+const sup = (x: number) => String(x).split('').map((c) => SUP[c] ?? c).join('')
+function steps(lg: number): string {
+  if (lg < 6) return Math.round(10 ** lg).toLocaleString('en-US')
+  const e = Math.floor(lg)
+  if (e > 300) return `about 10${sup(e)}`
+  return `about ${(10 ** (lg - e)).toFixed(1)} × 10${sup(e)}`
+}
+const caseIdx = ref(0)
+const caseLog = ref<{ n: number; label: string }[]>([])
+const budgetLg = computed(() => Math.log10(spec.value?.budget ?? 1e7))
+const curCase = computed(() => spec.value?.cases?.[caseIdx.value])
+const nFmt = (n: number) => (n >= 1e6 && Number.isInteger(Math.log10(n)) ? `10${sup(Math.log10(n))}` : n.toLocaleString('en-US'))
+function chooseBudget(key: string) {
+  const n = curCase.value!.n
+  const fits = classes.map((c) => c.lg(n) <= budgetLg.value + 1e-9)
+  const best = fits.lastIndexOf(true)
+  const i = Number(key)
+  const c = classes[i]
+  if (i !== best) {
+    if (!fits[i]) return wrong(`At n = ${nFmt(n)}, ${c.label} is ${steps(c.lg(n))} steps: over the budget of ${steps(budgetLg.value)}.`)
+    return wrong(`${c.label} fits (${steps(c.lg(n))} steps), but so does ${classes[best].label} (${steps(classes[best].lg(n))}). The constraint allows something slower, and that's the hint: look for the slowest that fits.`)
+  }
+  const next = classes[best + 1]
+  say(`Right. ${c.label} at n = ${nFmt(n)} is ${steps(c.lg(n))} steps.${next ? ` ${next.label} would be ${steps(next.lg(n))}: too many.` : ''}`)
+  caseLog.value = [...caseLog.value, { n, label: c.label }]
+  caseIdx.value++
+  if (caseIdx.value >= (spec.value?.cases?.length ?? 0)) {
+    finished.value = true
+    result.value = caseLog.value.map((x) => `n ≤ ${nFmt(x.n)} → ${x.label}`).join(' · ') + '.'
+  }
+}
+
+// ---------- limiter ----------
+const reqIdx = ref(0)
+const queue = ref<number[]>([])
+const verdicts = ref<('ok' | 'no')[]>([])
+const maxQueue = ref(0)
+const win = computed(() => spec.value?.window ?? 10)
+const lim = computed(() => spec.value?.limit ?? 3)
+const times = computed(() => spec.value?.times ?? [])
+function chooseLimiter(key: string) {
+  const t = times.value[reqIdx.value]
+  const q = queue.value
+  const expired = q.length > 0 && q[0] <= t - win.value
+  const right = expired ? 'drop' : q.length < lim.value ? 'allow' : 'reject'
+  if (key !== right) {
+    if (right === 'drop') return wrong(`The oldest logged request, at ${q[0]}, is ${t - q[0]} seconds old: outside the ${win.value}-second window. Drop it before deciding.`)
+    if (key === 'drop') return wrong(q.length ? `The oldest logged request, at ${q[0]}, is only ${t - q[0]} seconds old: still inside the window.` : 'The log is empty: nothing to drop.')
+    if (right === 'allow') return wrong(q.length ? `Only ${q.length} request${q.length === 1 ? '' : 's'} in the last ${win.value} seconds, under the limit of ${lim.value}: allow it.` : `The log is empty: nothing in the last ${win.value} seconds. Allow it.`)
+    return wrong(`${q.length} requests in the last ${win.value} seconds already: the limit is ${lim.value}. Reject it.`)
+  }
+  if (right === 'drop') {
+    const old = q[0]
+    queue.value = q.slice(1)
+    say(`Right. The request at ${old} leaves the window.`)
+    return
+  }
+  if (right === 'allow') {
+    queue.value = [...q, t]
+    maxQueue.value = Math.max(maxQueue.value, queue.value.length)
+    say(`Right. Allowed and logged: ${queue.value.length} of ${lim.value} in the window.`)
+  } else say(`Right. Rejected (and not logged): the window is full until ${q[0] + win.value}.`)
+  verdicts.value = [...verdicts.value, right === 'allow' ? 'ok' : 'no']
+  reqIdx.value++
+  if (reqIdx.value >= times.value.length) {
+    finished.value = true
+    const ok = verdicts.value.filter((v) => v === 'ok').length
+    result.value = `${ok} allowed, ${verdicts.value.length - ok} rejected. The log never held more than ${maxQueue.value} timestamps, so memory per user is capped by the limit, not by traffic.`
+  }
+}
+const TL = (t: number) => 4 + (t / Math.max(1, Math.max(...times.value))) * 90
+
 // ---------- choices ----------
 const choices = computed<Choice[]>(() => {
   if (finished.value) return []
@@ -284,6 +423,18 @@ const choices = computed<Choice[]>(() => {
       { key: 'merge', label: `Merge into [${cur[0]}, ${cur[1]}]` },
       { key: 'new', label: 'Start a new interval' }
     ]
+  }
+  if (mode.value === 'amortized')
+    return [
+      { key: 'free', label: 'Cost 1: a slot is free' },
+      { key: 'copy', label: `Cost 1 + ${size.value}: full, copy first` }
+    ]
+  if (mode.value === 'budget') return classes.map((c, i) => ({ key: String(i), label: c.label }))
+  if (mode.value === 'limiter') {
+    const c: Choice[] = []
+    if (queue.value.length) c.push({ key: 'drop', label: `Drop the oldest (${queue.value[0]})` })
+    c.push({ key: 'allow', label: 'Allow' }, { key: 'reject', label: 'Reject' })
+    return c
   }
   if (mode.value === 'trie') {
     if (q.value >= 0)
@@ -303,6 +454,9 @@ function choose(key: string) {
   if (mode.value === 'dp') return chooseDp(Number(key))
   if (mode.value === 'merge') return chooseMerge(key)
   if (mode.value === 'trie') return chooseTrie(key)
+  if (mode.value === 'amortized') return chooseAmortized(key)
+  if (mode.value === 'budget') return chooseBudget(key)
+  if (mode.value === 'limiter') return chooseLimiter(key)
 }
 
 function reset() {
@@ -326,6 +480,17 @@ function reset() {
   at.value = 0
   q.value = -1
   queryPath.value = []
+  size.value = 0
+  cap.value = 1
+  costs.value = []
+  bank.value = 0
+  lowest.value = 0
+  caseIdx.value = 0
+  caseLog.value = []
+  reqIdx.value = 0
+  queue.value = []
+  verdicts.value = []
+  maxQueue.value = 0
 }
 watch(spec, reset, { immediate: true })
 </script>
@@ -418,6 +583,69 @@ watch(spec, reset, { immediate: true })
         <template v-if="w + 1 < words.length"> · then: {{ words.slice(w + 1).join(', ') }}</template>
       </p>
       <p v-else-if="!finished" class="status">Look up <strong>"{{ queries[q] }}"</strong>. Double rings mark the end of a word.</p>
+    </template>
+
+    <!-- amortized -->
+    <template v-if="mode === 'amortized'">
+      <div class="row">
+        <span v-for="i in cap" :key="i" class="cell" :class="{ empty: i > size }"><small>{{ i - 1 }}</small>{{ i <= size ? '■' : '·' }}</span>
+      </div>
+      <p class="status">
+        {{ size }} of {{ cap }} slots used · each append puts <strong>{{ charge }}</strong> in the bank · bank:
+        <strong>{{ bank }}</strong>
+      </p>
+      <svg v-if="costs.length" :viewBox="`0 0 100 22`" role="img" aria-label="Cost of each append" class="bars">
+        <line x1="2" :y1="20 - charge * 1.1" x2="98" :y2="20 - charge * 1.1" class="avg" />
+        <text x="2" :y="19 - charge * 1.1" class="lbl">{{ charge }} per append</text>
+        <rect
+          v-for="(c, i) in costs"
+          :key="i"
+          :x="2 + i * (96 / (spec.n ?? 1))"
+          :y="20 - Math.min(c, 17) * 1.1"
+          :width="96 / (spec.n ?? 1) - 0.8"
+          :height="Math.min(c, 17) * 1.1"
+          class="bar"
+          :class="{ spike: c > 1 }"
+        />
+      </svg>
+      <p v-if="!finished" class="status">Append #{{ size + 1 }}: what does it cost?</p>
+    </template>
+
+    <!-- budget -->
+    <template v-if="mode === 'budget' && curCase">
+      <p class="status">
+        Case {{ caseIdx + 1 }} of {{ spec.cases!.length }}: <strong>n ≤ {{ nFmt(curCase.n) }}</strong>
+        <template v-if="curCase.text"> · {{ curCase.text }}</template>
+      </p>
+      <p class="status">Budget: about {{ steps(budgetLg) }} simple steps (one second of Python). Pick the slowest complexity that still fits.</p>
+    </template>
+    <p v-if="mode === 'budget' && caseLog.length && !finished" class="status">
+      <template v-for="(x, i) in caseLog" :key="i">{{ i ? ' · ' : '' }}n ≤ {{ nFmt(x.n) }} → <strong>{{ x.label }}</strong></template>
+    </p>
+
+    <!-- limiter -->
+    <template v-if="mode === 'limiter'">
+      <svg viewBox="0 0 100 16" role="img" aria-label="Requests on a timeline" class="bars">
+        <rect
+          v-if="!finished"
+          :x="Math.max(4, TL(times[reqIdx] - win))"
+          y="2"
+          :width="TL(times[reqIdx]) - Math.max(4, TL(times[reqIdx] - win))"
+          height="7"
+          class="window"
+        />
+        <line x1="4" y1="9" x2="94" y2="9" class="edge" />
+        <g v-for="(t, i) in times" :key="i">
+          <circle :cx="TL(t)" cy="9" r="1.3" class="req" :class="[verdicts[i], { now: i === reqIdx && !finished }]" />
+          <text :x="TL(t)" y="14.5" class="lbl mid">{{ t }}</text>
+        </g>
+      </svg>
+      <p class="status">
+        Limit: {{ lim }} requests per {{ win }} seconds. Log of allowed requests:
+        <span v-for="t in queue" :key="t" class="chip">{{ t }}</span>
+        <em v-if="!queue.length">empty</em>
+      </p>
+      <p v-if="!finished" class="status">Request at <strong>t = {{ times[reqIdx] }}</strong>. Anything logged at or before {{ times[reqIdx] - win }} has expired.</p>
     </template>
 
     <p v-if="msg" class="msg" :class="{ ok: msg.ok }">{{ msg.text }}</p>
@@ -554,6 +782,61 @@ table {
 td,
 th {
   white-space: nowrap;
+}
+.cell.empty {
+  color: var(--vp-c-text-3);
+  border-style: dashed;
+}
+.bars {
+  max-width: 520px;
+}
+.bar {
+  fill: var(--vp-c-brand-1);
+  opacity: 0.55;
+}
+.bar.spike {
+  fill: var(--vp-c-warning-1);
+  opacity: 1;
+}
+.avg {
+  stroke: var(--vp-c-success-1);
+  stroke-width: 0.4;
+  stroke-dasharray: 1 1;
+}
+.lbl.end {
+  text-anchor: end;
+}
+.lbl.mid {
+  text-anchor: middle;
+}
+.window {
+  fill: var(--vp-c-brand-soft);
+}
+.req {
+  fill: var(--vp-c-bg);
+  stroke: var(--vp-c-text-2);
+  stroke-width: 0.4;
+}
+.req.ok {
+  fill: var(--vp-c-success-1);
+  stroke: none;
+}
+.req.no {
+  fill: var(--vp-c-danger-1);
+  stroke: none;
+}
+.req.now {
+  stroke: var(--vp-c-warning-1);
+  stroke-width: 0.8;
+}
+.chip {
+  display: inline-block;
+  margin: 0 0.15rem;
+  padding: 0 0.4rem;
+  border-radius: 6px;
+  border: 1px solid var(--vp-c-brand-1);
+  background: var(--vp-c-bg);
+  font-family: var(--vp-font-family-mono);
 }
 td.bad {
   color: var(--vp-c-danger-1);

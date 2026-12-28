@@ -452,4 +452,4 @@ That is the end of **Optimization**. Do the Stage 5 mastery check on the [road m
 
 ---
 
-[← Intervals](./intervals) · [Road map](./) · [Review deck](/review)
+[← Intervals](./intervals) · [Road map](./) · Next stage: [Amortized Analysis →](./amortized-analysis)

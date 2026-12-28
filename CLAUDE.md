@@ -37,7 +37,7 @@ All content lives in frontmatter, so a stop is content, not code:
 - `heaps.<id>` for `<HeapPlay id>`: `{ops: [5, 3, pop, ...], intro?, done?}`. `<QueensGame />` needs no data.
 - `arrays.<id>` for `<ArrayPlay id>`: `{mode, intro?, done?}` plus, by mode: `shift` `{cap, items, ops: [{op: insert|append, v, at?}]}`, `twosum` / `pairs` `{nums, target}` (pairs needs sorted nums), `window` `{s}`, `stack` `{nums}` (days until warmer), `reverse` `{items}`.
 - `ranks.<id>` for `<RankGame id>`: `{rounds: [n, ...], items: [{label, code?, f}], intro?, done?}`, where `f` is a JavaScript expression in `n` (e.g. `n * Math.log2(n)`, `2 ** n`).
-- `plays.<id>` for `<ChoicePlay id>`: `{mode, intro?, done?}` plus, by mode: `coins` `{rounds: [{coins, amount}]}`, `dp` `{coins, n}` (fewest-coins table), `merge` `{intervals}` (sorted by start), `trie` `{words, queries}`.
+- `plays.<id>` for `<ChoicePlay id>`: `{mode, intro?, done?}` plus, by mode: `coins` `{rounds: [{coins, amount}]}`, `dp` `{coins, n}` (fewest-coins table), `merge` `{intervals}` (sorted by start), `trie` `{words, queries}`, `amortized` `{n, charge}` (doubling array with a bank), `budget` `{budget, cases: [{n, text?}]}` (slowest complexity that fits), `limiter` `{window, limit, times}` (sliding-window-log rate limiter).
 - Avoid CSS class names VitePress or another component already uses (`dark`; `cp` is Checkpoint's; `done` only outside SVG nodes).
 
 Progress (deck, practice log, free recall) is stored in the reader's browser via localStorage; `srs.ts` and `practice.ts` hold the schedules.
