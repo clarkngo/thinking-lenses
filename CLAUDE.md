@@ -13,6 +13,12 @@ A prompt like "apply second-order thinking to database indexing" means:
 4. Nothing else needs editing: the sidebar, topic lists and each lens page's "Applied in" section are generated.
 5. Run `npm run build` to check it builds (dead links fail the build).
 
+### AI and system design pages
+
+New pages in `ai/` and `system-design/` use the interactive format below without the LeetCode parts: tip box · 0 Pretest · 1 Play (`<LabPlay id>`) · 2 Reflect · 3a–3c lenses with checkpoints and a `<FillTemplate />` · 4 Memory hooks · 5 Spot it · 6 Concept in one sentence · 7 `<FreeRecall />` · 8 `<ReviewDeck />` · Experiment · a "Related" line. No `order`, `stage` or footer navigation. `gradient-descent.md` and `consistent-hashing.md` are the reference examples.
+
+- `labs.<id>` for `<LabPlay id>` (predict, then see): `{mode, rounds, intro?, done?}`. Every round except `embed` has `{q, options, answer, explain}` plus, by mode: `descent` `{rates: [lr, ...]}` (top level `start`, `target?`; loss is x²), `queue` `{lambda, cap?}` (top level `mu`; simulated M/M/1 or M/M/1/cap), `ring` `{scheme: mod|ring, before, after}` (top level `keys`; mod lists names, ring lists `[name, position 0–99]`, repeat a name for virtual nodes). `embed`: top level `{axes, items: [{label, v: [x, y]}]}`, rounds `{query, v, explain}`; the answer is computed by cosine.
+
 ## The DSA road
 
 `docs/topics/dsa/` is an ordered road to mastery. Stages, stops (slugs), main lens per stop and each stage's mastery check live in `docs/.vitepress/dsa-road.ts`; `DsaRoad.vue` renders them on `docs/topics/dsa/index.md`.

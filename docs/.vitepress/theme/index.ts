@@ -16,6 +16,7 @@ import QueensGame from './QueensGame.vue'
 import RankGame from './RankGame.vue'
 import ArrayPlay from './ArrayPlay.vue'
 import ChoicePlay from './ChoicePlay.vue'
+import LabPlay from './LabPlay.vue'
 import './custom.css'
 
 export default {
@@ -37,5 +38,6 @@ export default {
     app.component('RankGame', RankGame)
     app.component('ArrayPlay', ArrayPlay)
     app.component('ChoicePlay', ChoicePlay)
+    app.component('LabPlay', LabPlay)
   }
 } satisfies Theme
