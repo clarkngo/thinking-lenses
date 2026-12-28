@@ -33,6 +33,9 @@
 //            prices per million tokens, requests per day; `share` rows also give a blended total
 //   abstain: { bins: [{ conf, n, correct }], rounds: [{ q, options, answer, explain, threshold? | thresholds: [...], penalty? }] }
 //   psi:     { rounds: [{ q, options, answer, explain, labels, baseline, current }] }  population stability index
+//   calc:    { rounds: [{ q, options, answer, explain, lines?: [{ label, f, name?, unit?, given? }], samples?: [ms, ...] }] }
+//            lines are JavaScript expressions evaluated in order; `name` lets later lines use the value;
+//            `given` lines show before the reveal. `samples` shows mean and nearest-rank percentiles.
 import { ref, computed, watch } from 'vue'
 import { useData } from 'vitepress'
 
@@ -81,9 +84,11 @@ interface Round {
   labels?: string[]
   baseline?: number[]
   current?: number[]
+  lines?: { label: string; f: string; name?: string; unit?: string; given?: boolean; digits?: number }[]
+  samples?: number[]
 }
 interface Spec {
-  mode: 'descent' | 'embed' | 'queue' | 'ring' | 'loss' | 'backprop' | 'fit' | 'bpe' | 'attention' | 'params' | 'bigram' | 'sample' | 'window' | 'lora' | 'text' | 'retrieve' | 'reliability' | 'evalci' | 'cost' | 'abstain' | 'psi'
+  mode: 'descent' | 'embed' | 'queue' | 'ring' | 'loss' | 'backprop' | 'fit' | 'bpe' | 'attention' | 'params' | 'bigram' | 'sample' | 'window' | 'lora' | 'text' | 'retrieve' | 'reliability' | 'evalci' | 'cost' | 'abstain' | 'psi' | 'calc'
   rounds: Round[]
   intro?: string
   done?: string
@@ -448,6 +453,34 @@ const psiValue = computed(() => {
   return b.reduce((a, x, k) => a + (c[k] - x) * Math.log(c[k] / x), 0)
 })
 const psiBand = computed(() => (psiValue.value < 0.1 ? 'stable (under 0.1)' : psiValue.value < 0.25 ? 'moderate shift (0.1–0.25): investigate' : 'major shift (over 0.25): act'))
+
+// ---------- calc: a chain of named estimates ----------
+const calcLines = computed(() => {
+  const ls = mode.value === 'calc' ? round.value?.lines ?? [] : []
+  const names: string[] = []
+  const vals: number[] = []
+  return ls.map((l) => {
+    let v = NaN
+    try {
+      v = Number(new Function(...names, `return (${l.f})`)(...vals))
+    } catch {
+      v = NaN
+    }
+    if (l.name) {
+      names.push(l.name)
+      vals.push(v)
+    }
+    return { ...l, v }
+  })
+})
+const sig = (x: number, digits?: number) =>
+  !isFinite(x) ? '?' : Math.abs(x) >= 1 ? x.toLocaleString('en-US', { maximumSignificantDigits: digits ?? 3 }) : x.toLocaleString('en-US', { maximumSignificantDigits: digits ?? 4 })
+const sampleStats = computed(() => {
+  const xs = [...(round.value?.samples ?? [])].sort((a, b) => a - b)
+  if (!xs.length) return null
+  const at = (p: number) => xs[Math.ceil(p * xs.length) - 1]
+  return { xs, mean: xs.reduce((a, b) => a + b, 0) / xs.length, p50: at(0.5), p95: at(0.95), p99: at(0.99), max: xs[xs.length - 1] }
+})
 
 // ---------- descent on f(x) = x² ----------
 const start = computed(() => spec.value?.start ?? 4)
@@ -1306,6 +1339,42 @@ const curve = computed(() => {
       <p v-if="revealed" class="status">
         PSI = Σ (this week − launch) × ln(this week ÷ launch) = <strong>{{ psiValue.toFixed(psiValue < 0.01 ? 4 : 2) }}</strong>: {{ psiBand }}.
       </p>
+    </template>
+
+    <!-- calc -->
+    <template v-if="mode === 'calc' && round && !finished">
+      <table v-if="calcLines.length" class="tbl">
+        <tbody>
+          <tr v-for="(l, k) in calcLines" :key="k" :class="{ hi: revealed && k === calcLines.length - 1 }">
+            <td>{{ l.label }}</td>
+            <td v-if="l.given || revealed" class="mono">{{ l.f.replace(/\*\*/g, '^').replace(/\*/g, '×').replace(/Math\./g, '') }}</td>
+            <td v-else />
+            <td><strong v-if="l.given || revealed">{{ sig(l.v, l.digits) }}{{ l.unit ? ' ' + l.unit : '' }}</strong><span v-else>?</span></td>
+          </tr>
+        </tbody>
+      </table>
+      <template v-if="sampleStats">
+        <svg viewBox="0 0 100 14" class="plot strip" role="img" aria-label="Request latencies">
+          <line x1="2" y1="9" x2="98" y2="9" class="ciaxis" />
+          <circle v-for="(x, k) in sampleStats.xs" :key="k" :cx="2 + (96 * x) / sampleStats.max" :cy="9 - (k % 3) * 2" r="1.1" class="cidot" />
+          <text x="2" y="13.8" class="lbl">0 ms</text>
+          <text x="98" y="13.8" class="lbl end">{{ sampleStats.max }} ms</text>
+        </svg>
+        <p class="status">{{ sampleStats.xs.length }} requests, sorted: {{ sampleStats.xs.join(', ') }} ms.</p>
+        <table v-if="revealed" class="tbl">
+          <thead>
+            <tr><th>mean</th><th>p50 (median)</th><th>p95</th><th>p99</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>{{ sampleStats.mean.toFixed(0) }} ms</td>
+              <td>{{ sampleStats.p50 }} ms</td>
+              <td>{{ sampleStats.p95 }} ms</td>
+              <td>{{ sampleStats.p99 }} ms</td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
     </template>
 
     <!-- shared: predict, then see -->
