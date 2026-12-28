@@ -16,6 +16,9 @@
 //            L = (w·x + b − y)²; forward values appear after round 1, listed gradients on reveal
 //   fit:     { train: [[x, y]], valid: [[x, y]], rounds: [{ q, options, answer, explain, degree? | degrees? }] }
 //            least-squares polynomial; one degree draws the curve, several give a table
+//   bpe:     { corpus: { word: count }, rounds: [{ explain }] }  each round = one merge; options and answer computed
+//   attention: { d?, tokens: [{ label, k: [x, y], v: [x, y] }], rounds: [{ q, options, answer, explain, query, qv, scale?, reverse? }] }
+//   params:  { rounds: [{ q, options, answer, explain, configs: [{ name, layers, d, vocab, context? }] }] }
 import { ref, computed, watch } from 'vue'
 import { useData } from 'vitepress'
 
@@ -38,9 +41,13 @@ interface Round {
   grads?: string[]
   degree?: number
   degrees?: number[]
+  qv?: [number, number]
+  scale?: number
+  reverse?: boolean
+  configs?: { name: string; layers: number; d: number; vocab: number; context?: number }[]
 }
 interface Spec {
-  mode: 'descent' | 'embed' | 'queue' | 'ring' | 'loss' | 'backprop' | 'fit'
+  mode: 'descent' | 'embed' | 'queue' | 'ring' | 'loss' | 'backprop' | 'fit' | 'bpe' | 'attention' | 'params'
   rounds: Round[]
   intro?: string
   done?: string
@@ -56,6 +63,9 @@ interface Spec {
   y?: number
   train?: [number, number][]
   valid?: [number, number][]
+  corpus?: Record<string, number>
+  d?: number
+  tokens?: { label: string; k: [number, number]; v: [number, number] }[]
 }
 
 const props = defineProps<{ id: string }>()
@@ -86,10 +96,23 @@ const question = computed(() => {
   const r = round.value
   if (!r) return ''
   if (mode.value === 'embed') return `Which word is most similar to “${r.query}”?`
+  if (mode.value === 'bpe') return `Merge ${i.value + 1}: which pair of adjacent tokens is the most frequent across the corpus?`
   return r.q ?? ''
 })
-const options = computed<string[]>(() => (mode.value === 'embed' ? items.value.map((it) => it.label) : round.value?.options ?? []))
-const answer = computed(() => (mode.value === 'embed' ? ranked.value[0]?.k ?? 0 : round.value?.answer ?? 0))
+const options = computed<string[]>(() =>
+  mode.value === 'embed'
+    ? items.value.map((it) => it.label)
+    : mode.value === 'bpe'
+      ? bpeChoices.value.map(([pair]) => pair.replace('\u0000', ' + '))
+      : round.value?.options ?? []
+)
+const answer = computed(() =>
+  mode.value === 'embed'
+    ? ranked.value[0]?.k ?? 0
+    : mode.value === 'bpe'
+      ? bpeChoices.value.findIndex(([pair]) => pair === bpeTop.value)
+      : round.value?.answer ?? 0
+)
 
 function pick(k: number) {
   if (picked.value !== null) return
@@ -111,6 +134,74 @@ function reset() {
 }
 watch(() => props.id, reset)
 const revealed = computed(() => picked.value !== null)
+
+// ---------- bpe: byte-pair merges ----------
+// state after k merges is recomputed from the corpus, so Restart needs no extra reset
+type Seg = { word: string; count: number; toks: string[] }
+function applyMerges(k: number): Seg[] {
+  let segs: Seg[] = Object.entries(spec.value?.corpus ?? {}).map(([word, count]) => ({ word, count, toks: word.split('') }))
+  for (let m = 0; m < k; m++) {
+    const top = pairCounts(segs)[0]?.[0]
+    if (!top) break
+    const [a, b] = top.split('\u0000')
+    segs = segs.map((sg) => {
+      const t: string[] = []
+      for (let j = 0; j < sg.toks.length; j++) {
+        if (j + 1 < sg.toks.length && sg.toks[j] === a && sg.toks[j + 1] === b) {
+          t.push(a + b)
+          j++
+        } else t.push(sg.toks[j])
+      }
+      return { ...sg, toks: t }
+    })
+  }
+  return segs
+}
+function pairCounts(segs: Seg[]): [string, number][] {
+  const c = new Map<string, number>()
+  for (const sg of segs) for (let j = 0; j + 1 < sg.toks.length; j++) {
+    const key = sg.toks[j] + '\u0000' + sg.toks[j + 1]
+    c.set(key, (c.get(key) ?? 0) + sg.count)
+  }
+  return [...c.entries()].sort((x, y) => y[1] - x[1])
+}
+const bpeBefore = computed(() => (mode.value === 'bpe' ? applyMerges(i.value) : []))
+const bpeAfter = computed(() => (mode.value === 'bpe' ? applyMerges(i.value + 1) : []))
+const bpeTop = computed(() => pairCounts(bpeBefore.value)[0]?.[0] ?? '')
+const bpeChoices = computed(() => [...pairCounts(bpeBefore.value).slice(0, 4)].sort((x, y) => x[0].localeCompare(y[0])))
+const bpeShown = computed(() => (revealed.value ? bpeAfter.value : bpeBefore.value))
+const tokenTotal = (segs: Seg[]) => segs.reduce((t, sg) => t + sg.toks.length * sg.count, 0)
+const letterTotal = computed(() => Object.entries(spec.value?.corpus ?? {}).reduce((t, [w, c]) => t + w.length * c, 0))
+const pairLabel = (key: string) => key.replace('\u0000', ' + ')
+
+// ---------- attention: softmax(q·k / √d) ----------
+const attRows = computed(() => {
+  const r = round.value
+  if (mode.value !== 'attention' || !r?.qv) return []
+  const d = spec.value?.d ?? 2
+  const toks = [...(spec.value?.tokens ?? [])]
+  if (r.reverse) toks.reverse()
+  const scores = toks.map((t) => ((r.qv![0] * t.k[0] + r.qv![1] * t.k[1]) / Math.sqrt(d)) * (r.scale ?? 1))
+  const mx = Math.max(...scores)
+  const ex = scores.map((x) => Math.exp(x - mx))
+  const z = ex.reduce((a, b) => a + b, 0)
+  return toks.map((t, k) => ({ ...t, s: scores[k], w: ex[k] / z }))
+})
+const attOut = computed(() => attRows.value.reduce((o, t) => [o[0] + t.w * t.v[0], o[1] + t.w * t.v[1]], [0, 0]))
+
+// ---------- params: transformer parameter counts ----------
+const fmtCount = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n.toLocaleString('en-US'))
+const paramRows = computed(() => {
+  const cs = round.value?.configs ?? []
+  const rows: { label: string; vals: string[] }[] = [
+    { label: 'embeddings (vocab × d)', vals: cs.map((c) => fmtCount(c.vocab * c.d)) },
+    { label: 'attention, all layers (4d² each)', vals: cs.map((c) => fmtCount(4 * c.d * c.d * c.layers)) },
+    { label: 'MLP, all layers (8d² each)', vals: cs.map((c) => fmtCount(8 * c.d * c.d * c.layers)) },
+    { label: 'total', vals: cs.map((c) => fmtCount(c.vocab * c.d + 12 * c.d * c.d * c.layers)) }
+  ]
+  if (cs.some((c) => c.context)) rows.push({ label: 'attention scores per head per layer (n²)', vals: cs.map((c) => (c.context ? fmtCount(c.context * c.context) : '–')) })
+  return rows
+})
 
 // ---------- descent on f(x) = x² ----------
 const start = computed(() => spec.value?.start ?? 4)
@@ -582,6 +673,84 @@ const curve = computed(() => {
       </table>
     </template>
 
+    <!-- bpe -->
+    <template v-if="mode === 'bpe' && round && !finished">
+      <div class="segs">
+        <div v-for="sg in bpeShown" :key="sg.word" class="seg">
+          <span v-for="(t, k) in sg.toks" :key="k" class="tok" :class="{ fresh: revealed && t === bpeTop.replace('\u0000', '') }">{{ t }}</span>
+          <small>× {{ sg.count }}</small>
+        </div>
+      </div>
+      <p class="status">
+        {{ letterTotal }} letters → <strong>{{ tokenTotal(bpeShown) }}</strong> tokens{{ revealed ? ` after merging ${pairLabel(bpeTop)}` : '' }}.
+        Each word's count says how often it appears in the corpus.
+      </p>
+      <table v-if="revealed" class="tbl">
+        <thead>
+          <tr><th>pair</th><th>times it appears</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="[pair, n] in pairCounts(bpeBefore).slice(0, 5)" :key="pair" :class="{ hi: pair === bpeTop }">
+            <td>{{ pairLabel(pair) }}</td>
+            <td>{{ n }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
+
+    <!-- attention -->
+    <template v-if="mode === 'attention' && round && !finished">
+      <p class="status">
+        Query from <strong>“{{ round.query }}”</strong>: q = ({{ round.qv?.join(', ') }}). Each word offers a key k and a value v.
+        Score = q·k ÷ √{{ spec.d ?? 2 }}<template v-if="round.scale && round.scale !== 1">, then × {{ round.scale }}</template>; weights = softmax of the scores.
+      </p>
+      <table class="tbl">
+        <thead>
+          <tr><th>word</th><th>key k</th><th>value v</th><th v-if="revealed">score</th><th v-if="revealed">weight</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="t in attRows" :key="t.label" :class="{ hi: revealed && t.w === Math.max(...attRows.map((x) => x.w)) }">
+            <td>{{ t.label }}</td>
+            <td>({{ t.k.join(', ') }})</td>
+            <td>({{ t.v.join(', ') }})</td>
+            <td v-if="revealed">{{ t.s.toFixed(2) }}</td>
+            <td v-if="revealed">
+              <span class="wbar" :style="{ width: Math.max(2, t.w * 90) + 'px' }" /> {{ t.w.toFixed(2) }}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="revealed" class="status">
+        Output for “{{ round.query }}” = Σ weight × value = <strong>({{ attOut.map((x) => x.toFixed(2)).join(', ') }})</strong>.
+      </p>
+    </template>
+
+    <!-- params -->
+    <template v-if="mode === 'params' && round && !finished">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th />
+            <th v-for="c in round.configs" :key="c.name">{{ c.name }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>layers · width d · vocab{{ round.configs?.some((c) => c.context) ? ' · context' : '' }}</td>
+            <td v-for="c in round.configs" :key="c.name">
+              {{ c.layers }} · {{ c.d.toLocaleString('en-US') }} · {{ c.vocab.toLocaleString('en-US') }}{{ c.context ? ' · ' + c.context.toLocaleString('en-US') : '' }}
+            </td>
+          </tr>
+          <template v-if="revealed">
+            <tr v-for="r in paramRows" :key="r.label" :class="{ hi: r.label === 'total' }">
+              <td>{{ r.label }}</td>
+              <td v-for="(v, k) in r.vals" :key="k">{{ v }}</td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </template>
+
     <!-- shared: predict, then see -->
     <template v-if="!finished && round">
       <p class="question"><strong>{{ revealed ? '' : 'Predict: ' }}</strong>{{ question }}</p>
@@ -766,6 +935,40 @@ const curve = computed(() => {
   fill: var(--vp-c-bg);
   stroke: var(--vp-c-warning-1);
   stroke-width: 0.45;
+}
+.segs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin: 0.5rem 0;
+}
+.seg {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-family: var(--vp-font-family-mono);
+}
+.seg small {
+  margin-left: 0.3rem;
+  color: var(--vp-c-text-3);
+}
+.tok {
+  padding: 0.05rem 0.3rem;
+  border-radius: 5px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg);
+}
+.tok.fresh {
+  border-color: var(--vp-c-success-1);
+  background: var(--vp-c-success-soft);
+  font-weight: 700;
+}
+.wbar {
+  display: inline-block;
+  height: 0.6rem;
+  border-radius: 3px;
+  background: var(--vp-c-brand-1);
+  vertical-align: middle;
 }
 .tbl {
   margin: 0.5rem 0 0;

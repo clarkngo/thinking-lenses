@@ -306,4 +306,4 @@ Write everything you remember about embeddings, then compare with the key points
 
 ---
 
-[Road map](./) · Related: [Gradient Descent](./gradient-descent) · [DSA in Real Systems](/topics/dsa/dsa-in-real-systems) · lens page [Pattern recognition](/lenses/analytical/pattern-recognition)
+[Road map](./) · Related: [Tokenization](./tokenization) · [Attention](./attention) · [Gradient Descent](./gradient-descent) · [DSA in Real Systems](/topics/dsa/dsa-in-real-systems) · lens page [Pattern recognition](/lenses/analytical/pattern-recognition)
