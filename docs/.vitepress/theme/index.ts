@@ -13,6 +13,8 @@ import GraphPlay from './GraphPlay.vue'
 import TreePlay from './TreePlay.vue'
 import HeapPlay from './HeapPlay.vue'
 import QueensGame from './QueensGame.vue'
+import RankGame from './RankGame.vue'
+import ArrayPlay from './ArrayPlay.vue'
 import './custom.css'
 
 export default {
@@ -31,5 +33,7 @@ export default {
     app.component('TreePlay', TreePlay)
     app.component('HeapPlay', HeapPlay)
     app.component('QueensGame', QueensGame)
+    app.component('RankGame', RankGame)
+    app.component('ArrayPlay', ArrayPlay)
   }
 } satisfies Theme

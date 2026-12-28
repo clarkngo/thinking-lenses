@@ -8,8 +8,9 @@ Six stages, from predicting how code scales to choosing an approach from the con
 
 How to use a stop:
 
-1. Read the scenario and **guess** before reading the lenses.
-2. Run the experiment, writing your prediction down first.
-3. Say the one-sentence concept out loud without looking.
+1. Answer the **pretest** and play the **game** before reading any explanation. Wrong guesses are fine.
+2. Fill in the code from memory, then write down everything you remember before checking.
+3. Do the six LeetCode problems, 25 minutes each without help, and log each attempt honestly.
+4. Come back to the [Review](/review) page daily: your cards and unsolved problems return on a schedule.
 
 <DsaRoad />
