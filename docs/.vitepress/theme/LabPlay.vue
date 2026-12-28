@@ -29,6 +29,10 @@
 //   retrieve: { chunks: [{ label, v: [x, y] }], rounds: [{ q, options, answer, explain, query, v, k, relevant: [label] }] }
 //   reliability: { rounds: [{ q, options, answer, explain, rows: [{ label, p, n, retries?, detect? }] }] }
 //   evalci:  { rounds: [{ q, options, answer, explain, rows: [{ label, pass, n }], ref? }] }  Wilson 95% intervals
+//   cost:    { rounds: [{ q, options, answer, explain, calls: [{ label, requests, tin, tout, pin, pout, cached?, pcache?, share?, tps?, ttft? }] }] }
+//            prices per million tokens, requests per day; `share` rows also give a blended total
+//   abstain: { bins: [{ conf, n, correct }], rounds: [{ q, options, answer, explain, threshold? | thresholds: [...], penalty? }] }
+//   psi:     { rounds: [{ q, options, answer, explain, labels, baseline, current }] }  population stability index
 import { ref, computed, watch } from 'vue'
 import { useData } from 'vitepress'
 
@@ -70,9 +74,16 @@ interface Round {
   relevant?: string[]
   rows?: { label: string; p?: number; n: number; retries?: number; detect?: number; pass?: number }[]
   ref?: number
+  calls?: { label: string; requests: number; tin: number; tout: number; pin: number; pout: number; cached?: number; pcache?: number; share?: number; tps?: number; ttft?: number }[]
+  threshold?: number
+  thresholds?: number[]
+  penalty?: number
+  labels?: string[]
+  baseline?: number[]
+  current?: number[]
 }
 interface Spec {
-  mode: 'descent' | 'embed' | 'queue' | 'ring' | 'loss' | 'backprop' | 'fit' | 'bpe' | 'attention' | 'params' | 'bigram' | 'sample' | 'window' | 'lora' | 'text' | 'retrieve' | 'reliability' | 'evalci'
+  mode: 'descent' | 'embed' | 'queue' | 'ring' | 'loss' | 'backprop' | 'fit' | 'bpe' | 'attention' | 'params' | 'bigram' | 'sample' | 'window' | 'lora' | 'text' | 'retrieve' | 'reliability' | 'evalci' | 'cost' | 'abstain' | 'psi'
   rounds: Round[]
   intro?: string
   done?: string
@@ -95,6 +106,7 @@ interface Spec {
   context?: string
   logits?: Record<string, number>
   chunks?: { label: string; v: [number, number] }[]
+  bins?: { conf: number; n: number; correct: number }[]
 }
 
 const props = defineProps<{ id: string }>()
@@ -397,6 +409,45 @@ const pValue = computed(() => {
   const z = ((a.pass ?? 0) / a.n - (b.pass ?? 0) / b.n) / se
   return erfc(Math.abs(z) / Math.SQRT2)
 })
+
+// ---------- cost: dollars per request and per month ----------
+const money = (x: number) =>
+  x >= 1000 ? `$${Math.round(x).toLocaleString('en-US')}` : x >= 1 ? `$${x.toFixed(2)}` : `$${x.toFixed(4)}`
+const costRows = computed(() =>
+  (mode.value === 'cost' ? round.value?.calls ?? [] : []).map((c) => {
+    const cached = c.cached ?? 0
+    const inCost = ((c.tin - cached) * c.pin + cached * (c.pcache ?? c.pin)) / 1e6
+    const outCost = (c.tout * c.pout) / 1e6
+    const per = inCost + outCost
+    return { ...c, inCost, outCost, per, month: per * c.requests * 30, latency: c.tps ? (c.ttft ?? 0) + c.tout / c.tps : null }
+  })
+)
+const blend = computed(() => {
+  const rs = costRows.value.filter((c) => c.share !== undefined)
+  if (!rs.length) return null
+  return rs.reduce((a, c) => a + (c.share ?? 0) * c.month, 0)
+})
+
+// ---------- abstain: answer only above a confidence threshold ----------
+function answerAbove(t: number) {
+  const bs = (spec.value?.bins ?? []).filter((b) => b.conf >= t)
+  const n = bs.reduce((a, b) => a + b.n, 0)
+  const correct = bs.reduce((a, b) => a + b.correct, 0)
+  const total = (spec.value?.bins ?? []).reduce((a, b) => a + b.n, 0)
+  const pen = round.value?.penalty
+  return { t, n, correct, wrong: n - correct, skipped: total - n, total, score: pen === undefined ? null : correct - pen * (n - correct) }
+}
+const abstainOne = computed(() => (mode.value === 'abstain' && round.value && !round.value.thresholds ? answerAbove(round.value.threshold ?? 0) : null))
+const abstainTable = computed(() => (mode.value === 'abstain' ? (round.value?.thresholds ?? []).map(answerAbove) : []))
+const bestScore = computed(() => Math.max(...abstainTable.value.map((x) => x.score ?? -Infinity)))
+
+// ---------- psi: how far a distribution moved ----------
+const psiValue = computed(() => {
+  const b = round.value?.baseline ?? []
+  const c = round.value?.current ?? []
+  return b.reduce((a, x, k) => a + (c[k] - x) * Math.log(c[k] / x), 0)
+})
+const psiBand = computed(() => (psiValue.value < 0.1 ? 'stable (under 0.1)' : psiValue.value < 0.25 ? 'moderate shift (0.1–0.25): investigate' : 'major shift (over 0.25): act'))
 
 // ---------- descent on f(x) = x² ----------
 const start = computed(() => spec.value?.start ?? 4)
@@ -1169,6 +1220,94 @@ const curve = computed(() => {
       </p>
     </template>
 
+    <!-- cost -->
+    <template v-if="mode === 'cost' && round && !finished">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th>setup</th><th>requests / day</th><th>tokens in → out</th><th>$ per M in / out</th>
+            <template v-if="revealed">
+              <th>input $ / request</th><th>output $ / request</th><th>per month</th>
+              <th v-if="costRows.some((c) => c.latency !== null)">time to answer</th>
+            </template>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="c in costRows" :key="c.label">
+            <td>{{ c.label }}{{ c.share !== undefined ? ` (${Math.round(c.share * 100)}% of traffic)` : '' }}</td>
+            <td>{{ c.requests.toLocaleString('en-US') }}</td>
+            <td>{{ c.tin.toLocaleString('en-US') }}{{ c.cached ? ` (${c.cached.toLocaleString('en-US')} cached)` : '' }} → {{ c.tout.toLocaleString('en-US') }}</td>
+            <td>{{ c.pin }} / {{ c.pout }}{{ c.cached ? ` · cached ${c.pcache}` : '' }}</td>
+            <template v-if="revealed">
+              <td>{{ money(c.inCost) }}</td>
+              <td>{{ money(c.outCost) }}</td>
+              <td><strong>{{ money(c.month) }}</strong></td>
+              <td v-if="costRows.some((x) => x.latency !== null)">{{ c.latency !== null ? `${c.latency.toFixed(1)} s` : '' }}</td>
+            </template>
+          </tr>
+          <tr v-if="revealed && blend !== null" class="hi">
+            <td>blended</td><td /><td /><td /><td /><td />
+            <td><strong>{{ money(blend) }}</strong></td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
+
+    <!-- abstain -->
+    <template v-if="mode === 'abstain' && round && !finished">
+      <table class="tbl">
+        <thead>
+          <tr><th>model's confidence</th><th>questions</th><th v-if="revealed">actually right</th><th v-if="revealed && abstainOne">answered?</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="b in spec.bins" :key="b.conf" :class="{ bad: revealed && abstainOne && b.conf < (round.threshold ?? 0) }">
+            <td>{{ pct(b.conf) }}</td>
+            <td>{{ b.n }}</td>
+            <td v-if="revealed">{{ b.correct }} ({{ pct(b.correct / b.n) }})</td>
+            <td v-if="revealed && abstainOne">{{ b.conf >= (round.threshold ?? 0) ? 'answers' : '“not sure”' }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="revealed && abstainOne" class="status">
+        Answering when confidence ≥ {{ pct(round.threshold ?? 0) }}: <strong>{{ abstainOne.n }}</strong> answered
+        ({{ pct(abstainOne.correct / abstainOne.n) }} right), <strong>{{ abstainOne.wrong }}</strong> wrong answers,
+        {{ abstainOne.skipped }} “not sure”.
+      </p>
+      <table v-if="revealed && abstainTable.length" class="tbl">
+        <thead>
+          <tr><th>answer if confidence ≥</th><th>answered</th><th>right</th><th>wrong</th><th>score (+1 right, {{ round.penalty ? '−' + round.penalty : '0' }} wrong, 0 skip)</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="x in abstainTable" :key="x.t" :class="{ hi: x.score === bestScore }">
+            <td>{{ x.t === 0 ? 'always answer' : pct(x.t) }}</td>
+            <td>{{ x.n }}</td>
+            <td>{{ x.correct }}</td>
+            <td>{{ x.wrong }}</td>
+            <td>{{ x.score }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
+
+    <!-- psi -->
+    <template v-if="mode === 'psi' && round && !finished">
+      <table class="tbl">
+        <thead>
+          <tr><th /><th>launch month</th><th>this week</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="(l, k) in round.labels" :key="l">
+            <td>{{ l }}</td>
+            <td><span class="wbar base" :style="{ width: Math.max(2, (round.baseline?.[k] ?? 0) * 120) + 'px' }" /> {{ pct(round.baseline?.[k] ?? 0) }}</td>
+            <td><span class="wbar" :style="{ width: Math.max(2, (round.current?.[k] ?? 0) * 120) + 'px' }" /> {{ pct(round.current?.[k] ?? 0) }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="revealed" class="status">
+        PSI = Σ (this week − launch) × ln(this week ÷ launch) = <strong>{{ psiValue.toFixed(psiValue < 0.01 ? 4 : 2) }}</strong>: {{ psiBand }}.
+      </p>
+    </template>
+
     <!-- shared: predict, then see -->
     <template v-if="!finished && round">
       <p class="question"><strong>{{ revealed ? '' : 'Predict: ' }}</strong>{{ question }}</p>
@@ -1353,6 +1492,9 @@ const curve = computed(() => {
   fill: var(--vp-c-bg);
   stroke: var(--vp-c-warning-1);
   stroke-width: 0.45;
+}
+.wbar.base {
+  background: var(--vp-c-text-3);
 }
 .snippet {
   margin: 0.5rem 0;
