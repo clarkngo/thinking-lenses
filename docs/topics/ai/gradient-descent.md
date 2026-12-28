@@ -322,4 +322,4 @@ Write everything you remember about gradient descent, then compare with the key 
 
 ---
 
-[Road map](./) · Related: [Embeddings & Similarity Search](./embeddings) · lens pages [Feedback loops](/lenses/systems/feedback-loops) and [Testing, not guessing](/lenses/analytical/testing-not-guessing)
+[Road map](./) · Related: [Loss Functions](./loss-functions) · [Backpropagation](./backpropagation) · [Embeddings & Similarity Search](./embeddings) · lens pages [Feedback loops](/lenses/systems/feedback-loops) and [Testing, not guessing](/lenses/analytical/testing-not-guessing)

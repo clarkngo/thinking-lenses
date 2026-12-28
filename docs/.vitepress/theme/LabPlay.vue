@@ -10,6 +10,12 @@
 //   ring:    { keys: [h, ...], rounds: [{ q, options, answer, explain, scheme: mod | ring, before, after }] }
 //            mod: before/after are server names, owner = names[h % n]
 //            ring: before/after are [name, position 0–99], owner = next server clockwise
+//   loss:    { rounds: [{ q, options, answer, explain, values?, loss?: mse | mae, probs? }] }
+//            values: the best single guess under that loss, and each point's share; probs: −ln p
+//   backprop:{ x, w, b, y, rounds: [{ q, options, answer, explain, grads?: [node, ...] }] }
+//            L = (w·x + b − y)²; forward values appear after round 1, listed gradients on reveal
+//   fit:     { train: [[x, y]], valid: [[x, y]], rounds: [{ q, options, answer, explain, degree? | degrees? }] }
+//            least-squares polynomial; one degree draws the curve, several give a table
 import { ref, computed, watch } from 'vue'
 import { useData } from 'vitepress'
 
@@ -26,9 +32,15 @@ interface Round {
   scheme?: 'mod' | 'ring'
   before?: (string | [string, number])[]
   after?: (string | [string, number])[]
+  values?: number[]
+  loss?: 'mse' | 'mae'
+  probs?: number[]
+  grads?: string[]
+  degree?: number
+  degrees?: number[]
 }
 interface Spec {
-  mode: 'descent' | 'embed' | 'queue' | 'ring'
+  mode: 'descent' | 'embed' | 'queue' | 'ring' | 'loss' | 'backprop' | 'fit'
   rounds: Round[]
   intro?: string
   done?: string
@@ -38,6 +50,12 @@ interface Spec {
   items?: { label: string; v: [number, number] }[]
   mu?: number
   keys?: number[]
+  x?: number
+  w?: number
+  b?: number
+  y?: number
+  train?: [number, number][]
+  valid?: [number, number][]
 }
 
 const props = defineProps<{ id: string }>()
@@ -243,6 +261,108 @@ const loads = computed(() => {
   return Object.entries(c).sort()
 })
 const serverName = (s: string | [string, number]) => (typeof s === 'string' ? s : s[0])
+
+// ---------- loss: one guess for every point ----------
+const vals = computed(() => round.value?.values ?? [])
+const bestGuess = computed(() => {
+  const v = [...vals.value].sort((a, b) => a - b)
+  if (!v.length) return 0
+  if (round.value?.loss === 'mae') return v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2
+  return v.reduce((a, b) => a + b, 0) / v.length
+})
+const penalty = (v: number) => (round.value?.loss === 'mae' ? Math.abs(v - bestGuess.value) : (v - bestGuess.value) ** 2)
+const penaltyTotal = computed(() => vals.value.reduce((t, v) => t + penalty(v), 0))
+const vmax = computed(() => Math.max(1, ...vals.value) * 1.08)
+const VX = (v: number) => 4 + (v / vmax.value) * 92
+const stackY = (k: number) => 14 - vals.value.slice(0, k).filter((u) => u === vals.value[k]).length * 3.2
+const r2 = (x: number) => Number(x.toFixed(2)).toString()
+
+// ---------- backprop: L = (w·x + b − y)² ----------
+const bp = computed(() => {
+  const x = spec.value?.x ?? 2
+  const w = spec.value?.w ?? 3
+  const b = spec.value?.b ?? 1
+  const y = spec.value?.y ?? 10
+  const z = w * x
+  const pv = z + b
+  const e = pv - y
+  const L = e * e
+  const ge = 2 * e
+  return {
+    val: { x, w, b, y, z, p: pv, e, L } as Record<string, number>,
+    grad: { L: 1, e: ge, p: ge, b: ge, y: -ge, z: ge, w: ge * x, x: ge * w } as Record<string, number>
+  }
+})
+const shownGrads = computed(() => {
+  const set = new Set<string>()
+  const rs = spec.value?.rounds ?? []
+  rs.forEach((r, k) => {
+    if (k < i.value || (k === i.value && revealed.value) || finished.value) (r.grads ?? []).forEach((g) => set.add(g))
+  })
+  return set
+})
+const showForward = computed(() => i.value > 0 || revealed.value || finished.value)
+const BPN: { id: string; x: number; y: number; label: string; op?: boolean; top?: boolean }[] = [
+  { id: 'x', x: 12, y: 18, label: 'x' },
+  { id: 'w', x: 12, y: 50, label: 'w' },
+  { id: 'z', x: 30, y: 34, label: '×', op: true },
+  { id: 'b', x: 40, y: 15, label: 'b', top: true },
+  { id: 'p', x: 49, y: 34, label: '+', op: true },
+  { id: 'y', x: 60, y: 15, label: 'y', top: true },
+  { id: 'e', x: 68, y: 34, label: '−', op: true },
+  { id: 'L', x: 88, y: 34, label: '²', op: true }
+]
+const sgn = (n: number) => (n < 0 ? `−${-n}` : `${n}`)
+const BPE: [string, string][] = [['x', 'z'], ['w', 'z'], ['z', 'p'], ['b', 'p'], ['p', 'e'], ['y', 'e'], ['e', 'L']]
+const bpNode = (id: string) => BPN.find((n) => n.id === id)!
+
+// ---------- fit: least-squares polynomial (modified Gram–Schmidt QR) ----------
+function polyfit(pts: [number, number][], d: number): number[] {
+  const n = pts.length
+  const m = d + 1
+  const Q = pts.map(([x]) => Array.from({ length: m }, (_, j) => x ** j))
+  const R = Array.from({ length: m }, () => new Array(m).fill(0))
+  for (let j = 0; j < m; j++) {
+    for (let k = 0; k < j; k++) {
+      let r = 0
+      for (let t = 0; t < n; t++) r += Q[t][k] * Q[t][j]
+      R[k][j] = r
+      for (let t = 0; t < n; t++) Q[t][j] -= r * Q[t][k]
+    }
+    let nr = 0
+    for (let t = 0; t < n; t++) nr += Q[t][j] ** 2
+    nr = Math.sqrt(nr)
+    R[j][j] = nr
+    for (let t = 0; t < n; t++) Q[t][j] /= nr
+  }
+  const qty = Array.from({ length: m }, (_, j) => pts.reduce((s, [, y], t) => s + Q[t][j] * y, 0))
+  const c = new Array(m).fill(0)
+  for (let j = m - 1; j >= 0; j--) {
+    let v = qty[j]
+    for (let k = j + 1; k < m; k++) v -= R[j][k] * c[k]
+    c[j] = v / R[j][j]
+  }
+  return c
+}
+const peval = (c: number[], x: number) => c.reduce((s, a, j) => s + a * x ** j, 0)
+const mse = (c: number[], pts: [number, number][]) => pts.reduce((s, [x, y]) => s + (peval(c, x) - y) ** 2, 0) / pts.length
+const trainPts = computed(() => spec.value?.train ?? [])
+const validPts = computed(() => spec.value?.valid ?? [])
+const fitRow = (d: number) => {
+  const c = polyfit(trainPts.value, d)
+  return { d, c, tr: mse(c, trainPts.value), va: mse(c, validPts.value) }
+}
+const fitOne = computed(() => (round.value?.degree !== undefined ? fitRow(round.value.degree) : null))
+const fitTable = computed(() => (round.value?.degrees ?? []).map(fitRow))
+const bestVa = computed(() => Math.min(...fitTable.value.map((r) => r.va)))
+const FX = (x: number) => 50 + x * 45
+const FY = (y: number) => 27 - (Math.max(-2.2, Math.min(2.2, y)) / 2.2) * 23
+const curve = computed(() => {
+  if (!fitOne.value) return ''
+  const pts: string[] = []
+  for (let x = -1; x <= 1.0001; x += 0.01) pts.push(`${FX(x).toFixed(2)},${FY(peval(fitOne.value.c, x)).toFixed(2)}`)
+  return pts.join(' ')
+})
 </script>
 
 <template>
@@ -370,6 +490,96 @@ const serverName = (s: string | [string, number]) => (typeof s === 'string' ? s 
         <template v-for="([s, n], k) in loads" :key="s">{{ k ? ', ' : '' }}<span :style="{ color: COLORS[s], fontWeight: 600 }">{{ s }}</span> {{ n }}</template>.
       </p>
       <p v-if="revealed" class="status"><strong>{{ moved }} of {{ keys.length }}</strong> keys changed server (ringed in red).</p>
+    </template>
+
+    <!-- loss -->
+    <template v-if="mode === 'loss' && round && !finished">
+      <template v-if="round.values">
+        <svg viewBox="0 0 100 24" role="img" aria-label="Values on a number line" class="plot">
+          <line x1="4" y1="17" x2="96" y2="17" class="axis" />
+          <circle v-for="(v, k) in vals" :key="k" :cx="VX(v)" :cy="stackY(k)" r="1.4" class="pt" />
+          <text v-for="t in [0, Math.round(vmax / 2), Math.floor(vmax)]" :key="t" :x="VX(t)" y="21.5" class="lbl mid">{{ t }}</text>
+          <template v-if="revealed">
+            <line :x1="VX(bestGuess)" y1="3" :x2="VX(bestGuess)" y2="17" class="guess" />
+            <text :x="VX(bestGuess)" y="2.6" class="lbl mid q">best guess {{ r2(bestGuess) }}</text>
+          </template>
+        </svg>
+        <p class="status">Values: {{ vals.join(', ') }}. Loss: <strong>{{ round.loss === 'mae' ? 'absolute error |guess − value|' : 'squared error (guess − value)²' }}</strong>, added up over all values.</p>
+        <table v-if="revealed" class="tbl">
+          <thead>
+            <tr><th>value</th><th>penalty</th><th>share of total</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="(v, k) in vals" :key="k" :class="{ hi: penalty(v) / penaltyTotal > 0.5 }">
+              <td>{{ v }}</td>
+              <td>{{ r2(penalty(v)) }}</td>
+              <td>{{ Math.round((penalty(v) / penaltyTotal) * 100) }}%</td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
+      <table v-if="round.probs && revealed" class="tbl">
+        <thead>
+          <tr><th>probability given to the right answer</th><th>loss −ln p</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="pr in round.probs" :key="pr">
+            <td>{{ pr }}</td>
+            <td>{{ (-Math.log(pr)).toFixed(2) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
+
+    <!-- backprop -->
+    <template v-if="mode === 'backprop' && round && !finished">
+      <svg viewBox="0 0 100 62" role="img" aria-label="Computation graph" class="plot">
+        <line
+          v-for="([a, c], k) in BPE"
+          :key="k"
+          :x1="bpNode(a).x"
+          :y1="bpNode(a).y"
+          :x2="bpNode(c).x"
+          :y2="bpNode(c).y"
+          class="edge"
+        />
+        <g v-for="n in BPN" :key="n.id">
+          <circle :cx="n.x" :cy="n.y" r="4" :class="n.op ? 'opnode' : 'innode'" />
+          <text :x="n.x" :y="n.y + 1.3" class="lbl mid big">{{ n.label }}</text>
+          <text v-if="!n.op || showForward" :x="n.x" :y="n.top ? n.y - 10 : n.op ? n.y + 7.5 : n.y - 5.5" class="lbl mid">{{ n.id }} = {{ sgn(bp.val[n.id]) }}</text>
+          <text v-if="shownGrads.has(n.id)" :x="n.x" :y="n.top ? n.y - 6 : n.op ? n.y + 11.5 : n.y + 8" class="lbl mid grad">∂L/∂{{ n.id }}={{ sgn(bp.grad[n.id]) }}</text>
+        </g>
+      </svg>
+      <p class="status">L = (w·x + b − y)²: the squared error of a one-weight model. Values above each node, gradients (in orange) below.</p>
+    </template>
+
+    <!-- fit -->
+    <template v-if="mode === 'fit' && round && !finished">
+      <svg v-if="round.degree !== undefined" viewBox="0 0 100 58" role="img" aria-label="Polynomial fit" class="plot">
+        <line x1="5" y1="27" x2="95" y2="27" class="axis" />
+        <polyline v-if="revealed" :points="curve" class="fitcurve" />
+        <circle v-for="([x, y], k) in trainPts" :key="'t' + k" :cx="FX(x)" :cy="FY(y)" r="1.3" class="trainpt" />
+        <circle v-for="([x, y], k) in validPts" :key="'v' + k" :cx="FX(x)" :cy="FY(y)" r="1.3" class="validpt" />
+        <text x="50" y="57" class="lbl mid">● training (fitted)   ○ validation (held out)</text>
+      </svg>
+      <p v-if="round.degree !== undefined" class="status">
+        Fit a polynomial of degree <strong>{{ round.degree }}</strong> to the 10 filled points by least squares.
+        <template v-if="revealed && fitOne">
+          Training error <strong>{{ fitOne.tr.toFixed(3) }}</strong> · validation error <strong>{{ fitOne.va.toFixed(3) }}</strong> (mean squared).
+        </template>
+      </p>
+      <table v-if="revealed && fitTable.length" class="tbl">
+        <thead>
+          <tr><th>degree</th><th>training error</th><th>validation error</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in fitTable" :key="r.d" :class="{ hi: r.va === bestVa }">
+            <td>{{ r.d }}</td>
+            <td>{{ r.tr.toFixed(3) }}</td>
+            <td>{{ r.va.toFixed(3) }}</td>
+          </tr>
+        </tbody>
+      </table>
     </template>
 
     <!-- shared: predict, then see -->
@@ -520,6 +730,42 @@ const serverName = (s: string | [string, number]) => (typeof s === 'string' ? s 
 .key.moved {
   stroke: var(--vp-c-danger-1);
   stroke-width: 1;
+}
+.guess {
+  stroke: var(--vp-c-brand-1);
+  stroke-width: 0.6;
+  stroke-dasharray: 1 0.8;
+}
+.edge {
+  stroke: var(--vp-c-text-3);
+  stroke-width: 0.4;
+}
+.opnode {
+  fill: var(--vp-c-brand-soft);
+  stroke: var(--vp-c-brand-1);
+  stroke-width: 0.4;
+}
+.innode {
+  fill: var(--vp-c-bg);
+  stroke: var(--vp-c-text-2);
+  stroke-width: 0.4;
+}
+.lbl.grad {
+  fill: var(--vp-c-warning-1);
+  font-weight: 700;
+}
+.fitcurve {
+  fill: none;
+  stroke: var(--vp-c-brand-1);
+  stroke-width: 0.5;
+}
+.trainpt {
+  fill: var(--vp-c-text-1);
+}
+.validpt {
+  fill: var(--vp-c-bg);
+  stroke: var(--vp-c-warning-1);
+  stroke-width: 0.45;
 }
 .tbl {
   margin: 0.5rem 0 0;
