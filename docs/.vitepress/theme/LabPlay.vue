@@ -25,6 +25,10 @@
 //            parts over the limit are cut oldest first (unpinned only); kv gives cache memory per conversation length
 //   lora:    { rounds: [{ q, options, answer, explain, configs: [{ name, layers, d, vocab, r?, mats?, bits? }] }] }
 //            no r = full fine-tune (16 bytes per parameter); r = LoRA on `mats` d×d matrices per layer
+//   text:    { rounds: [{ q, options, answer, explain, show, better? }] }  a prompt or trace; `better` revealed after
+//   retrieve: { chunks: [{ label, v: [x, y] }], rounds: [{ q, options, answer, explain, query, v, k, relevant: [label] }] }
+//   reliability: { rounds: [{ q, options, answer, explain, rows: [{ label, p, n, retries?, detect? }] }] }
+//   evalci:  { rounds: [{ q, options, answer, explain, rows: [{ label, pass, n }], ref? }] }  Wilson 95% intervals
 import { ref, computed, watch } from 'vue'
 import { useData } from 'vitepress'
 
@@ -60,9 +64,15 @@ interface Round {
   parts?: { label: string; tokens: number; pin?: boolean }[]
   kv?: { layers: number; d: number; bytes: number; share?: number }
   lengths?: number[]
+  show?: string
+  better?: string
+  k?: number
+  relevant?: string[]
+  rows?: { label: string; p?: number; n: number; retries?: number; detect?: number; pass?: number }[]
+  ref?: number
 }
 interface Spec {
-  mode: 'descent' | 'embed' | 'queue' | 'ring' | 'loss' | 'backprop' | 'fit' | 'bpe' | 'attention' | 'params' | 'bigram' | 'sample' | 'window' | 'lora'
+  mode: 'descent' | 'embed' | 'queue' | 'ring' | 'loss' | 'backprop' | 'fit' | 'bpe' | 'attention' | 'params' | 'bigram' | 'sample' | 'window' | 'lora' | 'text' | 'retrieve' | 'reliability' | 'evalci'
   rounds: Round[]
   intro?: string
   done?: string
@@ -84,6 +94,7 @@ interface Spec {
   sentences?: string[]
   context?: string
   logits?: Record<string, number>
+  chunks?: { label: string; v: [number, number] }[]
 }
 
 const props = defineProps<{ id: string }>()
@@ -323,6 +334,68 @@ const loraRows = computed(() => {
     { label: 'share trained', vals: info.map((x) => (x.train === x.total ? '100%' : `${((100 * x.train) / x.total).toFixed(2)}%`)) },
     { label: 'training memory, before activations', vals: info.map((x) => `${Math.round(x.mem / 1e9 * 10) / 10} GB`) }
   ]
+})
+
+// ---------- retrieve: top-k by cosine ----------
+const cosOf = (a: [number, number], b: [number, number]) => (a[0] * b[0] + a[1] * b[1]) / (Math.hypot(...a) * Math.hypot(...b))
+const retrieved = computed(() => {
+  const r = round.value
+  if (mode.value !== 'retrieve' || !r?.v) return []
+  const rel = new Set(r.relevant ?? [])
+  return (spec.value?.chunks ?? [])
+    .map((c) => ({ ...c, s: cosOf(c.v, r.v!), rel: rel.has(c.label) }))
+    .sort((a, b) => b.s - a.s)
+    .map((c, k) => ({ ...c, rank: k + 1, got: k < (r.k ?? 3) }))
+})
+const retrievalStats = computed(() => {
+  const got = retrieved.value.filter((c) => c.got)
+  const hits = got.filter((c) => c.rel).length
+  const rel = retrieved.value.filter((c) => c.rel).length
+  return { hits, rel, k: got.length }
+})
+
+// ---------- reliability: steps that must all succeed ----------
+const stepOk = (p: number, r = 0, d = 1) => {
+  let s = 0
+  for (let k = 0; k <= r; k++) s += ((1 - p) * d) ** k
+  return p * s
+}
+const relRows = computed(() =>
+  (mode.value === 'reliability' ? round.value?.rows ?? [] : []).map((x) => {
+    const step = stepOk(x.p ?? 1, x.retries ?? 0, x.detect ?? 1)
+    return { ...x, step, task: step ** x.n }
+  })
+)
+
+// ---------- evalci: Wilson intervals ----------
+function wilson(k: number, n: number) {
+  const z = 1.96
+  const p = k / n
+  const den = 1 + (z * z) / n
+  const c = (p + (z * z) / (2 * n)) / den
+  const h = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / den
+  return [c - h, c + h]
+}
+function erfc(x: number) {
+  // Abramowitz–Stegun 7.1.26, accurate to about 1e-7
+  const t = 1 / (1 + 0.3275911 * x)
+  const y = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))))
+  return y * Math.exp(-x * x)
+}
+const ciRows = computed(() =>
+  (mode.value === 'evalci' ? round.value?.rows ?? [] : []).map((x) => {
+    const [lo, hi] = wilson(x.pass ?? 0, x.n)
+    return { ...x, rate: (x.pass ?? 0) / x.n, lo, hi }
+  })
+)
+const pValue = computed(() => {
+  const rs = round.value?.rows ?? []
+  if (mode.value !== 'evalci' || rs.length !== 2) return null
+  const [a, b] = rs
+  const pool = ((a.pass ?? 0) + (b.pass ?? 0)) / (a.n + b.n)
+  const se = Math.sqrt(pool * (1 - pool) * (1 / a.n + 1 / b.n))
+  const z = ((a.pass ?? 0) / a.n - (b.pass ?? 0) / b.n) / se
+  return erfc(Math.abs(z) / Math.SQRT2)
 })
 
 // ---------- descent on f(x) = x² ----------
@@ -998,6 +1071,104 @@ const curve = computed(() => {
       </table>
     </template>
 
+    <!-- text -->
+    <template v-if="mode === 'text' && round && !finished">
+      <pre class="snippet">{{ round.show }}</pre>
+      <template v-if="revealed && round.better">
+        <p class="status"><strong>A better version:</strong></p>
+        <pre class="snippet better">{{ round.better }}</pre>
+      </template>
+    </template>
+
+    <!-- retrieve -->
+    <template v-if="mode === 'retrieve' && round && !finished">
+      <p class="status">
+        Question: <strong>“{{ round.query }}”</strong>. The retriever returns the <strong>{{ round.k }}</strong> chunks whose embeddings are closest
+        (cosine) to the question's; only those reach the model.
+      </p>
+      <table v-if="!revealed" class="tbl">
+        <thead>
+          <tr><th>chunks in the knowledge base</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="c in spec.chunks" :key="c.label"><td>{{ c.label }}</td></tr>
+        </tbody>
+      </table>
+      <template v-else>
+        <table class="tbl">
+          <thead>
+            <tr><th>rank</th><th>chunk</th><th>cosine</th><th>retrieved</th><th>answers it?</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="c in retrieved" :key="c.label" :class="{ hi: c.got && c.rel, bad: c.rel && !c.got }">
+              <td>{{ c.rank }}</td>
+              <td>{{ c.label }}</td>
+              <td>{{ c.s.toFixed(2) }}</td>
+              <td>{{ c.got ? '✓' : '' }}</td>
+              <td>{{ c.rel ? 'yes' : '' }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="status">
+          Recall@{{ retrievalStats.k }}: <strong>{{ retrievalStats.hits }} of {{ retrievalStats.rel }}</strong> relevant chunks retrieved ·
+          precision: <strong>{{ retrievalStats.hits }} of {{ retrievalStats.k }}</strong> retrieved chunks relevant.
+        </p>
+      </template>
+    </template>
+
+    <!-- reliability -->
+    <template v-if="mode === 'reliability' && round && !finished">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th>setup</th><th>one step works</th><th>steps</th><th>retries</th>
+            <th v-if="revealed">step succeeds</th><th v-if="revealed">whole task succeeds</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="x in relRows" :key="x.label">
+            <td>{{ x.label }}</td>
+            <td>{{ pct(x.p ?? 1) }}</td>
+            <td>{{ x.n }}</td>
+            <td>{{ x.retries ? `${x.retries}${x.detect !== undefined && x.detect < 1 ? `, catches ${pct(x.detect)} of failures` : ''}` : '–' }}</td>
+            <td v-if="revealed">{{ (x.step * 100).toFixed(2) }}%</td>
+            <td v-if="revealed"><span class="wbar" :style="{ width: Math.max(2, x.task * 90) + 'px' }" /> <strong>{{ (x.task * 100).toFixed(1) }}%</strong></td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
+
+    <!-- evalci -->
+    <template v-if="mode === 'evalci' && round && !finished">
+      <table class="tbl">
+        <thead>
+          <tr><th /><th>passed</th><th>rate</th><th v-if="revealed">95% interval</th><th v-if="revealed" class="cicol">0% ─ 100%</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="x in ciRows" :key="x.label">
+            <td>{{ x.label }}</td>
+            <td>{{ x.pass }} / {{ x.n }}</td>
+            <td>{{ pct(x.rate) }}</td>
+            <td v-if="revealed">{{ pct(x.lo) }} – {{ pct(x.hi) }}</td>
+            <td v-if="revealed" class="cicol">
+              <svg viewBox="0 0 100 10" class="ci">
+                <line x1="0" y1="5" x2="100" y2="5" class="ciaxis" />
+                <line v-if="round.ref !== undefined" :x1="round.ref * 100" y1="0" :x2="round.ref * 100" y2="10" class="ciref" />
+                <line :x1="x.lo * 100" y1="5" :x2="x.hi * 100" y2="5" class="ciband" />
+                <circle :cx="x.rate * 100" cy="5" r="2" class="cidot" />
+              </svg>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="revealed && pValue !== null" class="status">
+        Chance of a gap at least this big if the two were really equally good (two-proportion test): <strong>p ≈ {{ pValue < 0.001 ? '< 0.001' : pValue.toFixed(pValue < 0.01 ? 3 : 2) }}</strong>.
+      </p>
+      <p v-if="revealed && round.ref !== undefined" class="status">
+        The dashed line marks {{ pct(round.ref) }}: it is <strong>{{ ciRows.every((x) => x.lo > (round.ref ?? 0) || x.hi < (round.ref ?? 0)) ? 'outside' : 'inside' }}</strong> the interval.
+      </p>
+    </template>
+
     <!-- shared: predict, then see -->
     <template v-if="!finished && round">
       <p class="question"><strong>{{ revealed ? '' : 'Predict: ' }}</strong>{{ question }}</p>
@@ -1182,6 +1353,45 @@ const curve = computed(() => {
   fill: var(--vp-c-bg);
   stroke: var(--vp-c-warning-1);
   stroke-width: 0.45;
+}
+.snippet {
+  margin: 0.5rem 0;
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg);
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.snippet.better {
+  border-color: var(--vp-c-success-1);
+}
+.cicol {
+  width: 140px;
+}
+.ci {
+  width: 130px;
+  height: 12px;
+  display: block;
+}
+.ciaxis {
+  stroke: var(--vp-c-divider);
+  stroke-width: 1;
+}
+.ciband {
+  stroke: var(--vp-c-brand-1);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.cidot {
+  fill: var(--vp-c-text-1);
+}
+.ciref {
+  stroke: var(--vp-c-danger-1);
+  stroke-width: 0.8;
+  stroke-dasharray: 1.5 1;
 }
 .corpus {
   margin: 0.5rem 0;
