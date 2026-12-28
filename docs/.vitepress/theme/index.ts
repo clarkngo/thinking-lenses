@@ -15,6 +15,7 @@ import HeapPlay from './HeapPlay.vue'
 import QueensGame from './QueensGame.vue'
 import RankGame from './RankGame.vue'
 import ArrayPlay from './ArrayPlay.vue'
+import ChoicePlay from './ChoicePlay.vue'
 import './custom.css'
 
 export default {
@@ -35,5 +36,6 @@ export default {
     app.component('QueensGame', QueensGame)
     app.component('RankGame', RankGame)
     app.component('ArrayPlay', ArrayPlay)
+    app.component('ChoicePlay', ChoicePlay)
   }
 } satisfies Theme

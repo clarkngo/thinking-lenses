@@ -407,4 +407,4 @@ That is the end of **Graphs**. Do the Stage 4 mastery check on the [road map](./
 
 ---
 
-[← Shortest Paths](./shortest-paths) · [Road map](./) · [Review deck](/review)
+[← Shortest Paths](./shortest-paths) · [Road map](./) · Next stage: [Greedy →](./greedy)
