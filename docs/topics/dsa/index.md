@@ -13,4 +13,4 @@ How to use a stop:
 3. Do the six LeetCode problems, 25 minutes each without help, and log each attempt honestly.
 4. Come back to the [Review](/review) page daily: your cards and unsolved problems return on a schedule.
 
-<DsaRoad />
+<Road area="dsa" />

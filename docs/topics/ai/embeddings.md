@@ -2,6 +2,8 @@
 title: Embeddings & Similarity Search
 summary: Turn meaning into coordinates, so "similar" becomes "pointing the same way" and search becomes geometry.
 lenses: [pattern-recognition, first-principles, bottlenecks]
+order: 202
+stage: 2
 
 checkpoints:
   pre1:
@@ -172,6 +174,8 @@ labs:
 
 <span class="lens-tag">pattern-recognition</span><span class="lens-tag">first-principles</span><span class="lens-tag">bottlenecks</span>
 
+*Stage 2 · Representations · stop 2 of 4*
+
 ::: tip How this page works (about 20 minutes)
 You will **guess** first, **find similar words by their arrows** before you see any formulas, **fill in** a top-k search, and finish by **writing down everything you remember**. Then 8 cards go into your [review deck](/review).
 :::
@@ -302,4 +306,4 @@ Write everything you remember about embeddings, then compare with the key points
 
 ---
 
-Related: [Gradient Descent](./gradient-descent) · [DSA in Real Systems](/topics/dsa/dsa-in-real-systems) · lens page [Pattern recognition](/lenses/analytical/pattern-recognition)
+[Road map](./) · Related: [Gradient Descent](./gradient-descent) · [DSA in Real Systems](/topics/dsa/dsa-in-real-systems) · lens page [Pattern recognition](/lenses/analytical/pattern-recognition)

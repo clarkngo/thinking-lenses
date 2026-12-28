@@ -2,11 +2,15 @@
 title: Cache Stampede (Thundering Herd)
 summary: Why a cache can take your database down the moment it expires.
 lenses: [cause-effect, feedback-loops, emergence, second-order]
+order: 202
+stage: 2
 ---
 
 # Cache Stampede (Thundering Herd)
 
 <span class="lens-tag">cause-effect</span><span class="lens-tag">feedback-loops</span><span class="lens-tag">emergence</span><span class="lens-tag">second-order</span>
+
+*Stage 2 · Scaling Reads · stop 2 of 4*
 
 ## 1. The scenario
 
@@ -76,3 +80,7 @@ Record the database call count. Then add single-flight (one lock per key) and ru
 
 - [Delays](../../lenses/systems/delays): the refill time is the delay that opens the gap.
 - [Stocks & Flows](../../lenses/systems/stocks-and-flows): waiting requests pile up while the refill is in progress.
+
+---
+
+[Road map](./)

@@ -15,13 +15,13 @@ A prompt like "apply second-order thinking to database indexing" means:
 
 ### AI and system design pages
 
-New pages in `ai/` and `system-design/` use the interactive format below without the LeetCode parts: tip box · 0 Pretest · 1 Play (`<LabPlay id>`) · 2 Reflect · 3a–3c lenses with checkpoints and a `<FillTemplate />` · 4 Memory hooks · 5 Spot it · 6 Concept in one sentence · 7 `<FreeRecall />` · 8 `<ReviewDeck />` · Experiment · a "Related" line. No `order`, `stage` or footer navigation. `gradient-descent.md` and `consistent-hashing.md` are the reference examples.
+New pages in `ai/` and `system-design/` use the interactive format below without the LeetCode parts: tip box · 0 Pretest · 1 Play (`<LabPlay id>`) · 2 Reflect · 3a–3c lenses with checkpoints and a `<FillTemplate />` · 4 Memory hooks · 5 Spot it · 6 Concept in one sentence · 7 `<FreeRecall />` · 8 `<ReviewDeck />` · Experiment · a "Related" line. A page that is a stop on its area's road gets `order` (stage×100 + position) and `stage` in frontmatter, the `*Stage N · <Stage title> · stop k of m*` line under the lens tags, and `[Road map](./)` at the start of its last line. "Next stop on the AI road" or "write AI stage N" works like the DSA road: write the next unwritten stops in road order, using the exact slug. `gradient-descent.md` and `consistent-hashing.md` are the reference examples.
 
 - `labs.<id>` for `<LabPlay id>` (predict, then see): `{mode, rounds, intro?, done?}`. Every round except `embed` has `{q, options, answer, explain}` plus, by mode: `descent` `{rates: [lr, ...]}` (top level `start`, `target?`; loss is x²), `queue` `{lambda, cap?}` (top level `mu`; simulated M/M/1 or M/M/1/cap), `ring` `{scheme: mod|ring, before, after}` (top level `keys`; mod lists names, ring lists `[name, position 0–99]`, repeat a name for virtual nodes). `embed`: top level `{axes, items: [{label, v: [x, y]}]}`, rounds `{query, v, explain}`; the answer is computed by cosine.
 
 ## The DSA road
 
-`docs/topics/dsa/` is an ordered road to mastery. Stages, stops (slugs), main lens per stop and each stage's mastery check live in `docs/.vitepress/dsa-road.ts`; `DsaRoad.vue` renders them on `docs/topics/dsa/index.md`.
+`docs/topics/dsa/` is an ordered road to mastery. Stages, stops (slugs), main lens per stop and each stage's mastery check live in `docs/.vitepress/dsa-road.ts`; `Road.vue` renders them with `<Road area="dsa" />` on `docs/topics/dsa/index.md`. AI and system design have roads too, in `ai-road.ts` and `system-design-road.ts`.
 
 - "Next stop on the DSA road" or "write stage N" means: write the next unwritten stop(s) in `dsa-road.ts` order, as `docs/topics/dsa/<slug>.md` using that exact slug. The stop lights up on the road automatically.
 - Frontmatter: `order: <stage×100 + position>` (e.g. 203) and `stage: <n>`; the stop's main lens must be in `lenses:`.

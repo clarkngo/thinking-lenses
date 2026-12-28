@@ -2,6 +2,8 @@
 title: Consistent Hashing
 summary: Spread keys over servers so that adding or losing one server moves only that server's share, not nearly everything.
 lenses: [second-order, first-principles, bottlenecks]
+order: 302
+stage: 3
 
 checkpoints:
   pre1:
@@ -186,6 +188,8 @@ labs:
 
 <span class="lens-tag">second-order</span><span class="lens-tag">first-principles</span><span class="lens-tag">bottlenecks</span>
 
+*Stage 3 · Scaling Data · stop 2 of 4*
+
 ::: tip How this page works (about 20 minutes)
 You will **guess** first, **add and remove servers** before you see the idea explained, **fill in** a ring lookup, and finish by **writing down everything you remember**. Then 8 cards go into your [review deck](/review).
 :::
@@ -324,4 +328,4 @@ Write everything you remember about consistent hashing, then compare with the ke
 
 ---
 
-Related: [Cache Stampede](./cache-stampede) · [Queues & Back-pressure](./queues-and-backpressure) · [Hash Maps](/topics/dsa/hash-maps) · [Binary Search](/topics/dsa/binary-search)
+[Road map](./) · Related: [Cache Stampede](./cache-stampede) · [Queues & Back-pressure](./queues-and-backpressure) · [Hash Maps](/topics/dsa/hash-maps) · [Binary Search](/topics/dsa/binary-search)

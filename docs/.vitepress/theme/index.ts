@@ -2,7 +2,7 @@ import DefaultTheme from 'vitepress/theme'
 import type { Theme } from 'vitepress'
 import AppliedIn from './AppliedIn.vue'
 import TopicList from './TopicList.vue'
-import DsaRoad from './DsaRoad.vue'
+import Road from './Road.vue'
 import Checkpoint from './Checkpoint.vue'
 import FillTemplate from './FillTemplate.vue'
 import FreeRecall from './FreeRecall.vue'
@@ -24,7 +24,7 @@ export default {
   enhanceApp({ app }) {
     app.component('AppliedIn', AppliedIn)
     app.component('TopicList', TopicList)
-    app.component('DsaRoad', DsaRoad)
+    app.component('Road', Road)
     app.component('Checkpoint', Checkpoint)
     app.component('FillTemplate', FillTemplate)
     app.component('FreeRecall', FreeRecall)

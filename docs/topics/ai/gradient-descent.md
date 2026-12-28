@@ -2,6 +2,8 @@
 title: Gradient Descent
 summary: How a model learns. Step downhill on the loss, and choose the step size so the loop settles instead of overshooting.
 lenses: [feedback-loops, testing-not-guessing, first-principles]
+order: 102
+stage: 1
 
 checkpoints:
   pre1:
@@ -176,6 +178,8 @@ labs:
 
 <span class="lens-tag">feedback-loops</span><span class="lens-tag">testing-not-guessing</span><span class="lens-tag">first-principles</span>
 
+*Stage 1 · How Models Learn · stop 2 of 4*
+
 ::: tip How this page works (about 20 minutes)
 You will **guess** first, **run gradient descent at five learning rates** before you see any theory, **fill in** a tiny training loop, and finish by **writing down everything you remember**. Then 8 cards go into your [review deck](/review).
 :::
@@ -318,4 +322,4 @@ Write everything you remember about gradient descent, then compare with the key 
 
 ---
 
-Related: [Embeddings & Similarity Search](./embeddings) · lens pages [Feedback loops](/lenses/systems/feedback-loops) and [Testing, not guessing](/lenses/analytical/testing-not-guessing)
+[Road map](./) · Related: [Embeddings & Similarity Search](./embeddings) · lens pages [Feedback loops](/lenses/systems/feedback-loops) and [Testing, not guessing](/lenses/analytical/testing-not-guessing)

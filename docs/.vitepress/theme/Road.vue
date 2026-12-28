@@ -2,15 +2,21 @@
 import { computed, ref, onMounted } from 'vue'
 import { withBase } from 'vitepress'
 import { data as topics } from '../topics.data'
-import { road } from '../dsa-road'
+import { road as dsa } from '../dsa-road'
+import { road as ai } from '../ai-road'
+import { road as systemDesign } from '../system-design-road'
 import { loadLog, idOf, solvedAlone, type PracticeLog } from './practice'
 
 const SYSTEMS = new Set(['feedback-loops', 'stocks-and-flows', 'delays', 'bottlenecks', 'leverage-points', 'emergence'])
 const lensUrl = (id: string) => withBase(`/lenses/${SYSTEMS.has(id) ? 'systems' : 'analytical'}/${id}`)
 
-const written = computed(() => new Set(topics.filter((t) => t.area === 'dsa').map((t) => t.url.split('/').pop())))
+// One road per area; each stop lights up when docs/topics/<area>/<slug>.md exists.
+const props = withDefaults(defineProps<{ area?: string }>(), { area: 'dsa' })
+const ROADS = { dsa, ai, 'system-design': systemDesign }
+const road = computed(() => ROADS[props.area as keyof typeof ROADS] ?? dsa)
+const written = computed(() => new Set(topics.filter((t) => t.area === props.area).map((t) => t.url.split('/').pop())))
 const stages = computed(() =>
-  road.map((s) => {
+  road.value.map((s) => {
     const stops = s.stops.map((stop) => ({ ...stop, live: written.value.has(stop.slug) }))
     return { ...s, stops, done: stops.filter((x) => x.live).length, slugs: s.stops.map((x) => x.slug) }
   })
@@ -19,10 +25,10 @@ const stages = computed(() =>
 const log = ref<PracticeLog>({})
 onMounted(() => (log.value = loadLog()))
 const practice = (slugs: string[]) => {
-  const probs = topics.filter((t) => t.area === 'dsa' && slugs.includes(t.url.split('/').pop()!)).flatMap((t) => t.practice)
+  const probs = topics.filter((t) => t.area === props.area && slugs.includes(t.url.split('/').pop()!)).flatMap((t) => t.practice)
   return { total: probs.length, alone: probs.filter((p) => solvedAlone(log.value[idOf(p)])).length }
 }
-const total = road.reduce((n, s) => n + s.stops.length, 0)
+const total = computed(() => road.value.reduce((n, s) => n + s.stops.length, 0))
 const doneTotal = computed(() => stages.value.reduce((n, s) => n + s.done, 0))
 </script>
 
@@ -46,7 +52,7 @@ const doneTotal = computed(() => stages.value.reduce((n, s) => n + s.done, 0))
             :key="stop.slug"
             class="stop"
             :class="{ live: stop.live }"
-            :href="stop.live ? withBase('/topics/dsa/' + stop.slug) : undefined"
+            :href="stop.live ? withBase(`/topics/${area}/${stop.slug}`) : undefined"
           >
             <span class="stop-title">{{ stop.title }}</span>
             <span class="lens-tag">{{ stop.lens }}</span>
@@ -63,7 +69,7 @@ const doneTotal = computed(() => stages.value.reduce((n, s) => n + s.done, 0))
           <ol>
             <li v-for="(c, i) in s.check" :key="i">{{ c }}</li>
           </ol>
-          <p class="drill">
+          <p v-if="area === 'dsa'" class="drill">
             Drill the tells for this stage on
             <a href="https://clarkngo.github.io/tells/" target="_blank" rel="noreferrer">Tells</a>.
           </p>

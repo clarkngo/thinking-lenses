@@ -2,6 +2,8 @@
 title: Queues & Back-pressure
 summary: Why latency explodes long before a server hits 100%, and why a bounded queue that says "not now" keeps a system alive.
 lenses: [stocks-and-flows, feedback-loops, bottlenecks]
+order: 103
+stage: 1
 
 checkpoints:
   pre1:
@@ -171,6 +173,8 @@ labs:
 
 <span class="lens-tag">stocks-and-flows</span><span class="lens-tag">feedback-loops</span><span class="lens-tag">bottlenecks</span>
 
+*Stage 1 · Foundations · stop 3 of 4*
+
 ::: tip How this page works (about 20 minutes)
 You will **guess** first, **watch a server under four traffic levels** before you see any formulas, **fill in** a bounded queue, and finish by **writing down everything you remember**. Then 8 cards go into your [review deck](/review).
 :::
@@ -316,4 +320,4 @@ Write everything you remember about queues and back-pressure, then compare with 
 
 ---
 
-Related: [Cache Stampede](./cache-stampede) · [Consistent Hashing](./consistent-hashing) · [DSA in Real Systems](/topics/dsa/dsa-in-real-systems) (rate limiting)
+[Road map](./) · Related: [Cache Stampede](./cache-stampede) · [Consistent Hashing](./consistent-hashing) · [DSA in Real Systems](/topics/dsa/dsa-in-real-systems) (rate limiting)
