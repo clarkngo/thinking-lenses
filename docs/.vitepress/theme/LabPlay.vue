@@ -38,6 +38,7 @@
 //            `given` lines show before the reveal. `samples` shows mean and nearest-rank percentiles.
 import { ref, computed, watch } from 'vue'
 import { useData } from 'vitepress'
+import { optionOrder } from './shuffle'
 
 interface Round {
   q?: string
@@ -145,19 +146,21 @@ const question = computed(() => {
   if (mode.value === 'bpe') return `Merge ${i.value + 1}: which pair of adjacent tokens is the most frequent across the corpus?`
   return r.q ?? ''
 })
+// written options are shown in an order seeded by the question, so the answer isn't always first
+const order = computed(() => optionOrder(question.value, round.value?.options?.length ?? 0))
 const options = computed<string[]>(() =>
   mode.value === 'embed'
     ? items.value.map((it) => it.label)
     : mode.value === 'bpe'
       ? bpeChoices.value.map(([pair]) => pair.replace('\u0000', ' + '))
-      : round.value?.options ?? []
+      : order.value.map((j) => round.value!.options![j])
 )
 const answer = computed(() =>
   mode.value === 'embed'
     ? ranked.value[0]?.k ?? 0
     : mode.value === 'bpe'
       ? bpeChoices.value.findIndex(([pair]) => pair === bpeTop.value)
-      : round.value?.answer ?? 0
+      : order.value.indexOf(round.value?.answer ?? 0)
 )
 
 function pick(k: number) {
@@ -1343,6 +1346,7 @@ const curve = computed(() => {
 
     <!-- calc -->
     <template v-if="mode === 'calc' && round && !finished">
+      <pre v-if="round.show" class="snippet">{{ round.show }}</pre>
       <table v-if="calcLines.length" class="tbl">
         <tbody>
           <tr v-for="(l, k) in calcLines" :key="k" :class="{ hi: revealed && k === calcLines.length - 1 }">

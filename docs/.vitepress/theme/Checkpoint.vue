@@ -3,6 +3,7 @@
 // Data lives in the page's frontmatter: checkpoints.<id> = { kind, q, options + answer | accept, explain }
 import { ref, computed } from 'vue'
 import { useData } from 'vitepress'
+import { optionOrder } from './shuffle'
 
 const props = defineProps<{ id: string }>()
 const { frontmatter } = useData()
@@ -17,6 +18,10 @@ interface Cp {
 }
 const c = computed<Cp | undefined>(() => frontmatter.value.checkpoints?.[props.id])
 const kind = computed(() => c.value?.kind ?? 'check')
+// options as shown (shuffled by question), and the right answer's index in that order
+const order = computed(() => optionOrder(c.value?.q ?? props.id, c.value?.options?.length ?? 0))
+const shown = computed(() => order.value.map((j) => c.value!.options![j]))
+const answerShown = computed(() => order.value.indexOf(c.value?.answer ?? 0))
 
 const picked = ref<number | null>(null)
 const typed = ref('')
@@ -31,7 +36,7 @@ const LABELS = {
 const norm = (s: unknown) => String(s).toLowerCase().replace(/[\s,~]|about/g, '')
 const correct = computed(() => {
   if (!c.value) return false
-  if (c.value.options) return picked.value === c.value.answer
+  if (c.value.options) return picked.value === answerShown.value
   return (c.value.accept ?? []).map(norm).includes(norm(typed.value))
 })
 const verdict = computed(() => {
@@ -56,9 +61,9 @@ function submit() {
 
     <div v-if="c.options" class="opts">
       <button
-        v-for="(o, i) in c.options"
+        v-for="(o, i) in shown"
         :key="i"
-        :class="{ right: revealed && i === c.answer, wrong: revealed && picked === i && i !== c.answer }"
+        :class="{ right: revealed && i === answerShown, wrong: revealed && picked === i && i !== answerShown }"
         :disabled="revealed"
         @click="pick(i)"
       >
